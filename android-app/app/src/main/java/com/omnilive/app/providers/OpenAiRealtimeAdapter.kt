@@ -1,0 +1,248 @@
+package com.omnilive.app.providers
+
+import android.util.Base64
+import com.omnilive.app.audio.PcmResampler
+import com.omnilive.app.model.ProviderSettings
+import com.omnilive.app.phone.PhoneAgentController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Supports both OpenAI Realtime (GA & Beta) and any Custom OpenAI-Realtime compatible endpoint.
+ */
+class OpenAiRealtimeAdapter(
+    private val settings: ProviderSettings,
+    private val phoneControlEnabled: Boolean,
+    private val listener: LiveAdapterListener
+) : LiveProviderAdapter {
+
+    override val providerId: String = settings.providerId
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    @Volatile private var ws: WebSocket? = null
+    private val closed = AtomicBoolean(false)
+    private val apiMode = settings.apiMode.lowercase().ifBlank { "ga" }
+    private val providerRate = settings.sampleRate.takeIf { it > 0 } ?: 24000
+    @Volatile private var currentRunId = "oai-1"
+    @Volatile private var readyEmitted = false
+
+    override fun connect() {
+        if (settings.apiKey.isBlank()) {
+            listener.onError("missing_key", "API Key 未配置，请在设置中填写。")
+            return
+        }
+        val base = settings.wsUrl.ifBlank { "wss://api.openai.com/v1/realtime" }.trim()
+        if (base.isBlank()) {
+            listener.onError("missing_url", "请先填写自定义 WebSocket URL。")
+            return
+        }
+        val model = settings.model.ifBlank { "gpt-realtime" }
+        val params = mutableListOf<String>()
+        if (model.isNotBlank() && model != "custom") {
+            params.add("model=${URLEncoder.encode(model, "UTF-8")}")
+        }
+        if (settings.authMode == "query_key") {
+            params.add("api_key=${URLEncoder.encode(settings.apiKey.trim(), "UTF-8")}")
+        }
+        val sep = if ('?' in base) "&" else "?"
+        val url = if (params.isNotEmpty()) "$base$sep${params.joinToString("&")}" else base
+
+        val reqBuilder = Request.Builder().url(url)
+        when (settings.authMode) {
+            "api_key_header" -> reqBuilder.header("api-key", settings.apiKey.trim())
+            "query_key" -> {}
+            else -> reqBuilder.header("Authorization", "Bearer ${settings.apiKey.trim()}")
+        }
+        if (apiMode == "beta") {
+            reqBuilder.header("OpenAI-Beta", "realtime=v1")
+        }
+
+        listener.onStatusChanged("connecting", "正在连接 ${settings.providerId}...")
+        listener.onDebugLog("sys", "ws.connect", url.substringBefore("api_key="))
+
+        ws = client.newWebSocket(reqBuilder.build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                sendSessionUpdate(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) = handleEvent(text)
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (!closed.get()) {
+                    val msg = "连接失败: ${response?.code ?: ""} ${t.message ?: ""}"
+                    listener.onError("realtime_error", msg)
+                    listener.onStatusChanged("closed", msg)
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (!closed.get()) listener.onStatusChanged("closed", "连接已断开 ($code)")
+            }
+        })
+    }
+
+    private fun sendSessionUpdate(sock: WebSocket) {
+        val voice = settings.voiceId.ifBlank { if (apiMode == "ga") "marin" else "alloy" }
+        val sess = if (apiMode == "ga") {
+            JSONObject().apply {
+                put("type", "realtime")
+                put("output_modalities", JSONArray().put("audio"))
+                put("audio", JSONObject()
+                    .put("input", JSONObject()
+                        .put("format", JSONObject().put("type", "audio/pcm").put("rate", providerRate))
+                        .put("turn_detection", JSONObject().put("type", "server_vad").put("create_response", true).put("interrupt_response", true))
+                    )
+                    .put("output", JSONObject()
+                        .put("format", JSONObject().put("type", "audio/pcm").put("rate", providerRate))
+                        .put("voice", voice)
+                    )
+                )
+            }
+        } else {
+            JSONObject().apply {
+                put("modalities", JSONArray().put("text").put("audio"))
+                put("voice", voice)
+                put("input_audio_format", "pcm16")
+                put("output_audio_format", "pcm16")
+                put("input_audio_transcription", JSONObject().put("model", "whisper-1"))
+                put("turn_detection", JSONObject().put("type", "server_vad"))
+            }
+        }
+        if (settings.instructions.isNotBlank()) sess.put("instructions", settings.instructions)
+        if (phoneControlEnabled) sess.put("tools", PhoneAgentController.openAiToolsJson())
+        sock.send(JSONObject().put("type", "session.update").put("session", sess).toString())
+        listener.onDebugLog("out", "session.update", "mode=$apiMode voice=$voice")
+
+        if (!readyEmitted) {
+            readyEmitted = true
+            listener.onSessionReady(
+                SessionReadyInfo(
+                    providerId = providerId,
+                    sessionId = "rt-${UUID.randomUUID().toString().take(8)}",
+                    outputSampleRate = providerRate,
+                    negotiatedVideo = null,
+                    requirePlaybackAck = false
+                )
+            )
+            listener.onStatusChanged("ready", "Realtime 会话已就绪")
+        }
+    }
+
+    private fun handleEvent(raw: String) {
+        val ev = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val type = ev.optString("type")
+        if (type != "response.audio.delta" && type != "response.output_audio.delta") {
+            listener.onDebugLog("in", type, raw.take(200))
+        }
+        when (type) {
+            "input_audio_buffer.speech_started" -> {
+                listener.onAudioStop(currentRunId, currentRunId, "speech_started", false)
+                listener.onStatusChanged("listening", "正在聆听...")
+            }
+            "input_audio_buffer.speech_stopped" -> listener.onStatusChanged("thinking", "思考中...")
+            "conversation.item.input_audio_transcription.completed" ->
+                listener.onTranscript("user", ev.optString("transcript"), "replace", true, "u:${ev.optString("item_id")}")
+            "response.created" ->
+                currentRunId = ev.optJSONObject("response")?.optString("id").orEmpty().ifBlank { UUID.randomUUID().toString().take(8) }
+            "response.audio.delta", "response.output_audio.delta" -> {
+                val delta = ev.optString("delta")
+                if (delta.isNotEmpty()) {
+                    val pcm = Base64.decode(delta, Base64.DEFAULT)
+                    listener.onStatusChanged("speaking", "AI 回复中...")
+                    listener.onAudioChunk(pcm, providerRate, ev.optString("response_id", currentRunId), ev.optString("item_id", currentRunId), UUID.randomUUID().toString().take(8), false)
+                }
+            }
+            "response.audio.done", "response.output_audio.done" ->
+                listener.onAudioDone(ev.optString("response_id", currentRunId), ev.optString("item_id", currentRunId), false)
+            "response.audio_transcript.delta", "response.output_audio_transcript.delta", "response.text.delta" -> {
+                val d = ev.optString("delta")
+                if (d.isNotEmpty()) listener.onTranscript("assistant", d, "delta", false, "a:${ev.optString("item_id", currentRunId)}")
+            }
+            "response.audio_transcript.done", "response.output_audio_transcript.done", "response.text.done" -> {
+                val t = ev.optString("transcript").ifEmpty { ev.optString("text") }
+                if (t.isNotEmpty()) listener.onTranscript("assistant", t, "replace", true, "a:${ev.optString("item_id", currentRunId)}")
+            }
+            "response.function_call_arguments.done" -> {
+                val cid = ev.optString("call_id")
+                val name = ev.optString("name")
+                val argsStr = ev.optString("arguments", "{}")
+                if (cid.isNotBlank() && name.isNotBlank()) {
+                    scope.launch { runToolCall(cid, name, argsStr) }
+                }
+            }
+            "response.done" -> listener.onStatusChanged("ready", "对话就绪")
+            "error" -> {
+                val e = ev.optJSONObject("error")
+                listener.onError(e?.optString("code", "realtime_error") ?: "realtime_error", e?.optString("message", raw) ?: raw)
+            }
+        }
+    }
+
+    private suspend fun runToolCall(callId: String, name: String, argsStr: String) {
+        val args = runCatching { JSONObject(argsStr) }.getOrDefault(JSONObject())
+        val res = runCatching { listener.onExecuteTool(name, args) }
+            .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
+        res.remove("screenshot_data_url")
+        if (closed.get()) return
+        ws?.send(JSONObject().put("type", "conversation.item.create").put(
+            "item", JSONObject().put("type", "function_call_output").put("call_id", callId).put("output", res.toString())
+        ).toString())
+        ws?.send(JSONObject().put("type", "response.create").toString())
+    }
+
+    override fun sendAudioPcm16(pcm16k: ByteArray) {
+        if (closed.get() || pcm16k.isEmpty()) return
+        val up = PcmResampler.resampleMonoPcm16(pcm16k, 16000, providerRate)
+        ws?.send(JSONObject().put("type", "input_audio_buffer.append").put("audio", Base64.encodeToString(up, Base64.NO_WRAP)).toString())
+    }
+
+    override fun sendText(text: String) {
+        val clean = text.trim()
+        if (closed.get() || clean.isEmpty()) return
+        ws?.send(JSONObject().put("type", "conversation.item.create").put(
+            "item", JSONObject().put("type", "message").put("role", "user")
+                .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", clean)))
+        ).toString())
+        ws?.send(JSONObject().put("type", "response.create").toString())
+        listener.onTranscript("user", clean, "replace", true, "u:${UUID.randomUUID().toString().take(6)}")
+    }
+
+    override fun sendImageSnapshot(dataUrl: String, prompt: String) {
+        if (closed.get() || dataUrl.isBlank()) return
+        val p = prompt.ifBlank { "请结合这张画面回答。" }
+        ws?.send(JSONObject().put("type", "conversation.item.create").put(
+            "item", JSONObject().put("type", "message").put("role", "user")
+                .put("content", JSONArray()
+                    .put(JSONObject().put("type", "input_text").put("text", p))
+                    .put(JSONObject().put("type", "input_image").put("image_url", dataUrl))
+                )
+        ).toString())
+        ws?.send(JSONObject().put("type", "response.create").toString())
+        listener.onTranscript("user", "[画面] $p", "replace", true, "u:${UUID.randomUUID().toString().take(6)}")
+    }
+
+    override fun cancelResponse() {
+        ws?.send(JSONObject().put("type", "response.cancel").toString())
+    }
+
+    override fun close() {
+        if (closed.getAndSet(true)) return
+        runCatching { ws?.close(1000, "hangup") }
+        ws = null
+        scope.cancel()
+    }
+}

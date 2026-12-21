@@ -1,0 +1,499 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		084F78B34C31A4EF6FF09C63 /* VoiceOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D75ED47108FDE978F16FF022 /* VoiceOrbView.swift */; };
+		206A0D4408476F88C0C0AD7B /* QwenOmniAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF83EBBF0DE91D6B294AD79E /* QwenOmniAdapter.swift */; };
+		2D113512922E653168028F37 /* NativeAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C825709FC1F33396A0B466 /* NativeAudioEngine.swift */; };
+		3E29BA53F9E3C8A504762E51 /* GeminiLiveAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CE34E7F229170B1D7CF3DA /* GeminiLiveAdapter.swift */; };
+		3E41E7D2DB5BA59B78FF0852 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7B5C5D1509D82A62AEEA3D /* SampleHandler.swift */; };
+		3E521A4BED29CEF934249DB1 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECEDBE133393DEDEF8F40E8A /* ContentView.swift */; };
+		57705AE3B48762FFC2D2CA3A /* LiveCallViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B4930EA0E0A93FED187B02 /* LiveCallViewModel.swift */; };
+		5EE307802AFF9327E4F443F6 /* MossLiveAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1499EC5A42975D8DA2ADAF8 /* MossLiveAdapter.swift */; };
+		881380CB6B1BBB6BBC47AD80 /* OmniLiveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 160F9734997D7A16AF62ECAA /* OmniLiveApp.swift */; };
+		B3840476C196BC32898343B7 /* LiveProviderAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F3EB244EFE194CE1D6F880 /* LiveProviderAdapter.swift */; };
+		B3B203B93CE5C0540078521E /* ProviderConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 092A62B216AE01649DE7D970 /* ProviderConfig.swift */; };
+		BD04C5B94CB3E6C09BEEAC91 /* BroadcastExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1CE6DCE0910DBC1B5AFBD991 /* BroadcastExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E35DF1E4FD835AD4897A5749 /* OpenAiRealtimeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66193245DB32F0AB242F1542 /* OpenAiRealtimeAdapter.swift */; };
+		E92690698022DA29FDCAE4F0 /* PcmResampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 249999980B0BBD00E158A07A /* PcmResampler.swift */; };
+		ED6CE9FB96C1C37064D6E428 /* CameraEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2E183EF6C80C46B46204433 /* CameraEngine.swift */; };
+		ED899F1B53CD17C375100F32 /* DoubaoFrameCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57680FBD60A397631BE3CED4 /* DoubaoFrameCodec.swift */; };
+		EED14B1329700CCDFC93AADA /* DoubaoRealtimeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 035F034266388FE6A27983FD /* DoubaoRealtimeAdapter.swift */; };
+		F44C13385040D83823B1828C /* IosPhoneToolCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02685F00294B0974948FBF6F /* IosPhoneToolCatalog.swift */; };
+		FB9EF4E3F2C66557C89ACF81 /* ScreenBroadcastManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA1129732C622EB1F9FC7BF3 /* ScreenBroadcastManager.swift */; };
+		FBECF53FC9FE6854239D4C71 /* IosPhoneController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C2D96E82E6179F90439EBBA /* IosPhoneController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C70B3BEDC35349873BF64725 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C17DE235A10AFF84A06B31DA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D8B83DFEA996B2D116281B36;
+			remoteInfo = BroadcastExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7FD9BE5CE7B4F576FC236A76 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				BD04C5B94CB3E6C09BEEAC91 /* BroadcastExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		02685F00294B0974948FBF6F /* IosPhoneToolCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosPhoneToolCatalog.swift; sourceTree = "<group>"; };
+		035F034266388FE6A27983FD /* DoubaoRealtimeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubaoRealtimeAdapter.swift; sourceTree = "<group>"; };
+		092A62B216AE01649DE7D970 /* ProviderConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderConfig.swift; sourceTree = "<group>"; };
+		160F9734997D7A16AF62ECAA /* OmniLiveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniLiveApp.swift; sourceTree = "<group>"; };
+		1CE6DCE0910DBC1B5AFBD991 /* BroadcastExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BroadcastExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		249999980B0BBD00E158A07A /* PcmResampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PcmResampler.swift; sourceTree = "<group>"; };
+		41034041C06DD466DEEC0A81 /* OmniLive.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OmniLive.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		57680FBD60A397631BE3CED4 /* DoubaoFrameCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubaoFrameCodec.swift; sourceTree = "<group>"; };
+		66193245DB32F0AB242F1542 /* OpenAiRealtimeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAiRealtimeAdapter.swift; sourceTree = "<group>"; };
+		78CE34E7F229170B1D7CF3DA /* GeminiLiveAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiLiveAdapter.swift; sourceTree = "<group>"; };
+		7C2D96E82E6179F90439EBBA /* IosPhoneController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosPhoneController.swift; sourceTree = "<group>"; };
+		97F3EB244EFE194CE1D6F880 /* LiveProviderAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveProviderAdapter.swift; sourceTree = "<group>"; };
+		B7C825709FC1F33396A0B466 /* NativeAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAudioEngine.swift; sourceTree = "<group>"; };
+		BA1129732C622EB1F9FC7BF3 /* ScreenBroadcastManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenBroadcastManager.swift; sourceTree = "<group>"; };
+		C2E183EF6C80C46B46204433 /* CameraEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraEngine.swift; sourceTree = "<group>"; };
+		C4B4930EA0E0A93FED187B02 /* LiveCallViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCallViewModel.swift; sourceTree = "<group>"; };
+		CF7B5C5D1509D82A62AEEA3D /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+		D75ED47108FDE978F16FF022 /* VoiceOrbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOrbView.swift; sourceTree = "<group>"; };
+		ECEDBE133393DEDEF8F40E8A /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		F1499EC5A42975D8DA2ADAF8 /* MossLiveAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossLiveAdapter.swift; sourceTree = "<group>"; };
+		FF83EBBF0DE91D6B294AD79E /* QwenOmniAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QwenOmniAdapter.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		154982AE53DEBC14065155ED /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1CE6DCE0910DBC1B5AFBD991 /* BroadcastExtension.appex */,
+				41034041C06DD466DEEC0A81 /* OmniLive.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4AD5CDA0F9831BA3876B8F2D /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				C2E183EF6C80C46B46204433 /* CameraEngine.swift */,
+				ECEDBE133393DEDEF8F40E8A /* ContentView.swift */,
+				7C2D96E82E6179F90439EBBA /* IosPhoneController.swift */,
+				C4B4930EA0E0A93FED187B02 /* LiveCallViewModel.swift */,
+				B7C825709FC1F33396A0B466 /* NativeAudioEngine.swift */,
+				160F9734997D7A16AF62ECAA /* OmniLiveApp.swift */,
+				BA1129732C622EB1F9FC7BF3 /* ScreenBroadcastManager.swift */,
+				D75ED47108FDE978F16FF022 /* VoiceOrbView.swift */,
+			);
+			name = iOS;
+			path = Sources/iOS;
+			sourceTree = "<group>";
+		};
+		A30003884EE4F959A2F103C2 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				57680FBD60A397631BE3CED4 /* DoubaoFrameCodec.swift */,
+				035F034266388FE6A27983FD /* DoubaoRealtimeAdapter.swift */,
+				78CE34E7F229170B1D7CF3DA /* GeminiLiveAdapter.swift */,
+				02685F00294B0974948FBF6F /* IosPhoneToolCatalog.swift */,
+				97F3EB244EFE194CE1D6F880 /* LiveProviderAdapter.swift */,
+				F1499EC5A42975D8DA2ADAF8 /* MossLiveAdapter.swift */,
+				66193245DB32F0AB242F1542 /* OpenAiRealtimeAdapter.swift */,
+				249999980B0BBD00E158A07A /* PcmResampler.swift */,
+				092A62B216AE01649DE7D970 /* ProviderConfig.swift */,
+				FF83EBBF0DE91D6B294AD79E /* QwenOmniAdapter.swift */,
+			);
+			name = Core;
+			path = Sources/Core;
+			sourceTree = "<group>";
+		};
+		AAE071D960CC1951B0B1EE98 /* BroadcastExtension */ = {
+			isa = PBXGroup;
+			children = (
+				CF7B5C5D1509D82A62AEEA3D /* SampleHandler.swift */,
+			);
+			path = BroadcastExtension;
+			sourceTree = "<group>";
+		};
+		B4A22D5BC9390FAB3D13CE54 = {
+			isa = PBXGroup;
+			children = (
+				AAE071D960CC1951B0B1EE98 /* BroadcastExtension */,
+				A30003884EE4F959A2F103C2 /* Core */,
+				4AD5CDA0F9831BA3876B8F2D /* iOS */,
+				154982AE53DEBC14065155ED /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4C0ADED7A4E0B0F3FFA07467 /* OmniLive */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 361A28601251A477955D7401 /* Build configuration list for PBXNativeTarget "OmniLive" */;
+			buildPhases = (
+				3DB3C9B709569FAFA7237026 /* Sources */,
+				7FD9BE5CE7B4F576FC236A76 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				3BBA7C69CFEED7CAD794BC96 /* PBXTargetDependency */,
+			);
+			name = OmniLive;
+			packageProductDependencies = (
+			);
+			productName = OmniLive;
+			productReference = 41034041C06DD466DEEC0A81 /* OmniLive.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D8B83DFEA996B2D116281B36 /* BroadcastExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0F2201738170545480342C98 /* Build configuration list for PBXNativeTarget "BroadcastExtension" */;
+			buildPhases = (
+				5EAAA4F916699DDEF71A2CDF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BroadcastExtension;
+			packageProductDependencies = (
+			);
+			productName = BroadcastExtension;
+			productReference = 1CE6DCE0910DBC1B5AFBD991 /* BroadcastExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C17DE235A10AFF84A06B31DA /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1540;
+				TargetAttributes = {
+					4C0ADED7A4E0B0F3FFA07467 = {
+						ProvisioningStyle = Automatic;
+					};
+					D8B83DFEA996B2D116281B36 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 08496259D257FC528BED9F85 /* Build configuration list for PBXProject "OmniLive" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = B4A22D5BC9390FAB3D13CE54;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 154982AE53DEBC14065155ED /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4C0ADED7A4E0B0F3FFA07467 /* OmniLive */,
+				D8B83DFEA996B2D116281B36 /* BroadcastExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3DB3C9B709569FAFA7237026 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ED6CE9FB96C1C37064D6E428 /* CameraEngine.swift in Sources */,
+				3E521A4BED29CEF934249DB1 /* ContentView.swift in Sources */,
+				ED899F1B53CD17C375100F32 /* DoubaoFrameCodec.swift in Sources */,
+				EED14B1329700CCDFC93AADA /* DoubaoRealtimeAdapter.swift in Sources */,
+				3E29BA53F9E3C8A504762E51 /* GeminiLiveAdapter.swift in Sources */,
+				FBECF53FC9FE6854239D4C71 /* IosPhoneController.swift in Sources */,
+				F44C13385040D83823B1828C /* IosPhoneToolCatalog.swift in Sources */,
+				57705AE3B48762FFC2D2CA3A /* LiveCallViewModel.swift in Sources */,
+				B3840476C196BC32898343B7 /* LiveProviderAdapter.swift in Sources */,
+				5EE307802AFF9327E4F443F6 /* MossLiveAdapter.swift in Sources */,
+				2D113512922E653168028F37 /* NativeAudioEngine.swift in Sources */,
+				881380CB6B1BBB6BBC47AD80 /* OmniLiveApp.swift in Sources */,
+				E35DF1E4FD835AD4897A5749 /* OpenAiRealtimeAdapter.swift in Sources */,
+				E92690698022DA29FDCAE4F0 /* PcmResampler.swift in Sources */,
+				B3B203B93CE5C0540078521E /* ProviderConfig.swift in Sources */,
+				206A0D4408476F88C0C0AD7B /* QwenOmniAdapter.swift in Sources */,
+				FB9EF4E3F2C66557C89ACF81 /* ScreenBroadcastManager.swift in Sources */,
+				084F78B34C31A4EF6FF09C63 /* VoiceOrbView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5EAAA4F916699DDEF71A2CDF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3E41E7D2DB5BA59B78FF0852 /* SampleHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		3BBA7C69CFEED7CAD794BC96 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D8B83DFEA996B2D116281B36 /* BroadcastExtension */;
+			targetProxy = C70B3BEDC35349873BF64725 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1B21D6CBBF8F54DD86F6E8A3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 3;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 1.0.2;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		806711000DB703C740CDFD9E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BroadcastExtension/BroadcastExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = BroadcastExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.omnilive.app.BroadcastExtension;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		89B8740AC2BB6E8FE53F670E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = OmniLive.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.omnilive.app;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		97DDB5AA427D1FB96284070F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = OmniLive.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.omnilive.app;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E4C158C4A3F237719F313E17 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BroadcastExtension/BroadcastExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = BroadcastExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.omnilive.app.BroadcastExtension;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F6CCBB81732FACABF81F3FF7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 3;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 1.0.2;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		08496259D257FC528BED9F85 /* Build configuration list for PBXProject "OmniLive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F6CCBB81732FACABF81F3FF7 /* Debug */,
+				1B21D6CBBF8F54DD86F6E8A3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		0F2201738170545480342C98 /* Build configuration list for PBXNativeTarget "BroadcastExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E4C158C4A3F237719F313E17 /* Debug */,
+				806711000DB703C740CDFD9E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		361A28601251A477955D7401 /* Build configuration list for PBXNativeTarget "OmniLive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				97DDB5AA427D1FB96284070F /* Debug */,
+				89B8740AC2BB6E8FE53F670E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = C17DE235A10AFF84A06B31DA /* Project object */;
+}

@@ -1,0 +1,32 @@
+name: Build iOS IPA (OmniLive)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios-app/**'
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate OmniLive.xcodeproj
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build Unsigned iOS IPA (Zero Embedded Keys)
+        working-directory: ios-app
+        run: |
+          chmod +x build-ipa.sh
+          ./build-ipa.sh
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniLive-ios-v1.0.2-unsigned
+          path: OmniLive-ios-v1.0.2-unsigned.ipa

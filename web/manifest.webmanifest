@@ -1,0 +1,24 @@
+{
+  "name": "OmniLive — 多模型实时多模态通话",
+  "short_name": "OmniLive",
+  "description": "接入 MOSS-Live、Gemini Live、OpenAI Realtime、通义千问、豆包等各家实时音视频模型的手机 App",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070911",
+  "theme_color": "#070911",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

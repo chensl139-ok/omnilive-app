@@ -1,0 +1,16 @@
+{
+  "appId": "com.omnilive.mobile",
+  "appName": "OmniLive",
+  "webDir": "../web",
+  "server": {
+    "cleartext": false,
+    "androidScheme": "https",
+    "iosScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#070911"
+    }
+  }
+}

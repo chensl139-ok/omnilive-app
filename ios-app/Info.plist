@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>OmniLive</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>voip</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>OmniLive 需要使用麦克风与实时多模态 AI 进行全双工语音对话。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>OmniLive 需要使用摄像头向 AI 实时分享画面或拍照识图。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>OmniLive 需要连接 AirPods 等蓝牙耳机进行实时语音通话。</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>weixin</string>
+		<string>alipays</string>
+		<string>snssdk1128</string>
+		<string>xhsdiscover</string>
+		<string>taobao</string>
+		<string>openApp.jdMobile</string>
+		<string>imeituan</string>
+		<string>iosamap</string>
+		<string>baidumap</string>
+		<string>bilibili</string>
+		<string>orpheus</string>
+		<string>qqmusic</string>
+		<string>mqq</string>
+		<string>dingtalk</string>
+		<string>lark</string>
+		<string>feishu</string>
+		<string>shortcuts</string>
+		<string>calshow</string>
+		<string>mobilenotes</string>
+		<string>mailto</string>
+		<string>tel</string>
+		<string>sms</string>
+		<string>App-Prefs</string>
+	</array>
+</dict>
+</plist>

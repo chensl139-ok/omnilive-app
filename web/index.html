@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070911" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="OmniLive" />
+  <title>OmniLive · 多模型实时多模态通话</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon-192.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Full-bleed background camera / screen / Android mirror stage -->
+    <div id="cameraStage" class="camera-stage hidden">
+      <video id="cameraVideo" autoplay playsinline muted></video>
+      <canvas id="mirrorCanvas" class="mirror-canvas hidden"></canvas>
+      <div class="camera-gradient-top"></div>
+      <div class="camera-gradient-bottom"></div>
+      <div class="camera-toolbar">
+        <span id="videoModeBadge" class="pill pill-video">画面实时流</span>
+        <div class="camera-actions">
+          <button id="btnFlipCamera" class="icon-chip" title="切换前后摄像头" aria-label="切换摄像头">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+          <button id="btnSnapshot" class="icon-chip chip-accent" title="发当前画面给 AI 识别" aria-label="发画面问 AI">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="4"/><path d="M5 7h2l2-3h6l2 3h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/></svg>
+            <span>发画面问AI</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Header -->
+    <header class="top-bar">
+      <button id="btnProviderPicker" class="provider-pill" type="button">
+        <span id="providerDot" class="status-dot"></span>
+        <span class="provider-pill-text">
+          <strong id="activeProviderName">MOSS-Live</strong>
+          <small id="activeModelName">moss-live-1.1</small>
+        </span>
+        <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+
+      <div class="top-actions">
+        <button id="btnPhoneControl" class="icon-btn control-btn-badge" type="button" title="手机操控与屏幕共享" aria-label="手机操控">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span id="phoneControlDot" class="mini-dot"></span>
+        </button>
+        <button id="btnPhoneConnect" class="icon-btn" type="button" title="手机局域网连接" aria-label="手机连接">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+        </button>
+        <button id="btnDebugToggle" class="icon-btn" type="button" title="实时协议日志" aria-label="协议日志">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </button>
+        <button id="btnSettings" class="icon-btn" type="button" title="模型与音色设置" aria-label="设置">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Interactive Stage -->
+    <main class="main-stage">
+      <!-- Status + Timer + Voice quick switch -->
+      <div class="call-meta">
+        <div id="statusBadge" class="state-chip">
+          <span class="pulse-dot"></span>
+          <span id="statusText">准备就绪 · 点击下方通话</span>
+        </div>
+        <div class="meta-subrow">
+          <span id="callTimer" class="timer hidden">00:00</span>
+          <span id="latencyBadge" class="latency hidden">全双工</span>
+          <span id="audioFormatBadge" class="latency hidden">16k↑ / 48k↓</span>
+        </div>
+      </div>
+
+      <!-- Reactive Voice Orb -->
+      <div id="orbWrap" class="orb-wrap">
+        <canvas id="orbCanvas" width="320" height="320"></canvas>
+        <div id="orbCenterLabel" class="orb-center-label">LIVE</div>
+      </div>
+
+      <!-- Live Subtitles & Transcript Stream -->
+      <section id="transcriptPane" class="transcript-pane" aria-live="polite">
+        <div class="empty-hint" id="emptyHint">
+          <div class="empty-title">多厂商全双工实时通话</div>
+          <div class="empty-desc">已预接入 <strong>MOSS-Live</strong>（platform.moss.cn），支持全双工打断、摄像头与<strong>屏幕共享</strong>、<strong>AI 语音操控手机</strong>（Android ADB + iPhone 快捷指令），也可一键切换各家 Live 模型。</div>
+          <div class="quick-provider-strip" id="quickProviderStrip"></div>
+        </div>
+        <div id="transcriptList" class="transcript-list"></div>
+      </section>
+
+      <!-- Live AI phone action activity banner -->
+      <div id="actionBanner" class="action-banner hidden"></div>
+
+      <!-- Usage receipt toast / banner -->
+      <div id="usageBanner" class="usage-banner hidden"></div>
+    </main>
+
+    <!-- Interactive Tiered Confirmation Card for Sensitive Phone Actions -->
+    <div id="confirmCard" class="confirm-card hidden" role="alertdialog" aria-modal="false">
+      <div class="confirm-top">
+        <span class="confirm-badge" id="confirmDriverBadge">手机操控请求</span>
+        <span class="confirm-timer" id="confirmTimer">25s</span>
+      </div>
+      <div class="confirm-title" id="confirmSummary">AI 请求执行手机操作</div>
+      <div class="confirm-args" id="confirmArgs"></div>
+      <div class="confirm-actions">
+        <button id="btnConfirmDeny" type="button" class="btn-deny">拒绝</button>
+        <button id="btnConfirmApprove" type="button" class="btn-approve">允许执行</button>
+      </div>
+    </div>
+
+    <!-- Bottom Controls & Text Composer -->
+    <footer class="bottom-dock">
+      <!-- Live Screen Share & Phone Control Quick Pill Strip -->
+      <div id="liveExtraBar" class="extra-pill-bar hidden">
+        <button id="btnScreenShare" type="button" class="extra-pill">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><polyline points="8 21 12 17 16 21"/></svg>
+          <span id="labelScreenShare">共享屏幕</span>
+        </button>
+        <button id="btnAndroidMirror" type="button" class="extra-pill">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+          <span id="labelAndroidMirror">Android投屏</span>
+        </button>
+        <button id="btnQuickControl" type="button" class="extra-pill">
+          <span>操控设置</span>
+        </button>
+        <button id="btnEmergencyStop" type="button" class="extra-pill extra-pill-danger" title="立即暂停所有 AI 手机操控">
+          <span>急停</span>
+        </button>
+      </div>
+      <!-- Quick text input bar (collapsible or always handy when live) -->
+      <form id="textComposer" class="text-composer hidden" autocomplete="off">
+        <input id="textInput" type="text" placeholder="输入文字消息，或直接开口说话..." maxlength="2000" />
+        <button id="btnSendText" type="submit" class="send-btn" aria-label="发送文字">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </form>
+
+      <!-- Main Call Dock -->
+      <div class="control-row">
+        <button id="btnMic" class="ctrl-btn" type="button" disabled title="静音 / 取消静音">
+          <svg id="iconMicOn" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          <svg id="iconMicOff" class="hidden" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          <span>麦克风</span>
+        </button>
+
+        <button id="btnCamera" class="ctrl-btn" type="button" disabled title="开启 / 关闭摄像头">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+          <span>摄像头</span>
+        </button>
+
+        <!-- Primary Call / Hangup CTA -->
+        <button id="btnCall" class="call-cta" type="button" aria-label="开始或挂断通话">
+          <svg id="iconCallStart" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+          <svg id="iconCallEnd" class="hidden" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+        </button>
+
+        <button id="btnInterrupt" class="ctrl-btn" type="button" disabled title="手动打断 AI 播报">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          <span>打断</span>
+        </button>
+
+        <button id="btnTextToggle" class="ctrl-btn" type="button" disabled title="文字输入">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>键盘</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Provider Picker Sheet -->
+    <div id="providerSheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h2>选择 Live 实时模型</h2>
+          <button class="sheet-close" data-close="providerSheet" aria-label="关闭">&times;</button>
+        </div>
+        <div id="providerCardList" class="provider-card-list"></div>
+      </div>
+    </div>
+
+    <!-- Settings Sheet -->
+    <div id="settingsSheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="sheet sheet-tall">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h2 id="settingsTitle">模型配置</h2>
+          <button class="sheet-close" data-close="settingsSheet" aria-label="关闭">&times;</button>
+        </div>
+        <div class="settings-tabs" id="settingsProviderTabs"></div>
+        <form id="settingsForm" class="settings-form"></form>
+        <div class="sheet-footer">
+          <button id="btnRefreshVoices" type="button" class="btn-secondary hidden">刷新账号音色库</button>
+          <button id="btnSaveSettings" type="button" class="btn-primary">保存配置</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Debug Protocol Inspector Sheet -->
+    <div id="debugSheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="sheet sheet-tall">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h2>实时协议日志</h2>
+          <div class="debug-header-actions">
+            <button id="btnClearLogs" class="btn-tiny" type="button">清空</button>
+            <button class="sheet-close" data-close="debugSheet" aria-label="关闭">&times;</button>
+          </div>
+        </div>
+        <div id="debugLogList" class="debug-log-list"></div>
+      </div>
+    </div>
+
+    <!-- Phone Control & Screen Share Sheet -->
+    <div id="phoneControlSheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="sheet sheet-tall">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h2>手机操控 & 屏幕共享中心</h2>
+          <button class="sheet-close" data-close="phoneControlSheet" aria-label="关闭">&times;</button>
+        </div>
+        <div id="phoneControlBody" class="phone-control-body"></div>
+      </div>
+    </div>
+
+    <!-- Phone LAN Connect Sheet -->
+    <div id="phoneSheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <h2>手机真机连接 & 安装到桌面</h2>
+          <button class="sheet-close" data-close="phoneSheet" aria-label="关闭">&times;</button>
+        </div>
+        <div id="phoneConnectBody" class="phone-connect-body"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
