@@ -13,6 +13,7 @@
 		3E29BA53F9E3C8A504762E51 /* GeminiLiveAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CE34E7F229170B1D7CF3DA /* GeminiLiveAdapter.swift */; };
 		3E41E7D2DB5BA59B78FF0852 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7B5C5D1509D82A62AEEA3D /* SampleHandler.swift */; };
 		3E521A4BED29CEF934249DB1 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECEDBE133393DEDEF8F40E8A /* ContentView.swift */; };
+		56E04CE15055F6BBC3526F53 /* H264StreamEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF2B7AEEDC4659B6B9013C7 /* H264StreamEncoder.swift */; };
 		57705AE3B48762FFC2D2CA3A /* LiveCallViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B4930EA0E0A93FED187B02 /* LiveCallViewModel.swift */; };
 		5EE307802AFF9327E4F443F6 /* MossLiveAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1499EC5A42975D8DA2ADAF8 /* MossLiveAdapter.swift */; };
 		881380CB6B1BBB6BBC47AD80 /* OmniLiveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 160F9734997D7A16AF62ECAA /* OmniLiveApp.swift */; };
@@ -57,6 +58,7 @@
 		02685F00294B0974948FBF6F /* IosPhoneToolCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosPhoneToolCatalog.swift; sourceTree = "<group>"; };
 		035F034266388FE6A27983FD /* DoubaoRealtimeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubaoRealtimeAdapter.swift; sourceTree = "<group>"; };
 		092A62B216AE01649DE7D970 /* ProviderConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderConfig.swift; sourceTree = "<group>"; };
+		0AF2B7AEEDC4659B6B9013C7 /* H264StreamEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = H264StreamEncoder.swift; sourceTree = "<group>"; };
 		160F9734997D7A16AF62ECAA /* OmniLiveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmniLiveApp.swift; sourceTree = "<group>"; };
 		1CE6DCE0910DBC1B5AFBD991 /* BroadcastExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BroadcastExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		249999980B0BBD00E158A07A /* PcmResampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PcmResampler.swift; sourceTree = "<group>"; };
@@ -92,6 +94,7 @@
 			children = (
 				C2E183EF6C80C46B46204433 /* CameraEngine.swift */,
 				ECEDBE133393DEDEF8F40E8A /* ContentView.swift */,
+				0AF2B7AEEDC4659B6B9013C7 /* H264StreamEncoder.swift */,
 				7C2D96E82E6179F90439EBBA /* IosPhoneController.swift */,
 				C4B4930EA0E0A93FED187B02 /* LiveCallViewModel.swift */,
 				B7C825709FC1F33396A0B466 /* NativeAudioEngine.swift */,
@@ -225,6 +228,7 @@
 				ED899F1B53CD17C375100F32 /* DoubaoFrameCodec.swift in Sources */,
 				EED14B1329700CCDFC93AADA /* DoubaoRealtimeAdapter.swift in Sources */,
 				3E29BA53F9E3C8A504762E51 /* GeminiLiveAdapter.swift in Sources */,
+				56E04CE15055F6BBC3526F53 /* H264StreamEncoder.swift in Sources */,
 				FBECF53FC9FE6854239D4C71 /* IosPhoneController.swift in Sources */,
 				F44C13385040D83823B1828C /* IosPhoneToolCatalog.swift in Sources */,
 				57705AE3B48762FFC2D2CA3A /* LiveCallViewModel.swift in Sources */,
@@ -294,7 +298,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -308,7 +312,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -430,7 +434,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -450,7 +454,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

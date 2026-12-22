@@ -4,32 +4,32 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingVertical="4dp">
+    android:paddingVertical="5dp">
 
     <LinearLayout
         android:id="@+id/msgBubble"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:maxWidth="300dp"
+        android:maxWidth="312dp"
         android:orientation="vertical"
         android:background="@drawable/bg_bubble_ai"
-        android:paddingHorizontal="13dp"
-        android:paddingVertical="9dp">
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp">
 
         <TextView
             android:id="@+id/msgRole"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:layout_marginBottom="2dp" />
+            android:textSize="10.5sp"
+            android:layout_marginBottom="3dp" />
 
         <TextView
             android:id="@+id/msgBody"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:lineSpacingExtra="2dp" />
+            android:textSize="14.5sp"
+            android:lineSpacingExtra="3dp" />
     </LinearLayout>
 </LinearLayout>

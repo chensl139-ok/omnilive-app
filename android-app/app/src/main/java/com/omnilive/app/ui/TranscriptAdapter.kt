@@ -1,19 +1,27 @@
 package com.omnilive.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import com.omnilive.app.R
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class TranscriptMessage(
     val key: String,
     val role: String, // "user" | "assistant"
     var text: String,
-    var isFinal: Boolean
+    var isFinal: Boolean,
+    val tsText: String = SimpleDateFormat("HH:mm", Locale.US).format(Date())
 )
 
 class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
@@ -34,7 +42,7 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
             notifyItemChanged(idx)
         } else {
             items.add(TranscriptMessage(key, role, text, isFinal))
-            if (items.size > 60) {
+            if (items.size > 80) {
                 items.removeAt(0)
                 notifyItemRemoved(0)
             }
@@ -53,9 +61,16 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
         val isUser = item.role == "user"
         holder.container.gravity = if (isUser) Gravity.END else Gravity.START
         holder.bubble.setBackgroundResource(if (isUser) R.drawable.bg_bubble_user else R.drawable.bg_bubble_ai)
-        holder.role.text = if (isUser) "我" else "AI"
+        holder.role.text = if (isUser) "我 · ${item.tsText}" else if (item.isFinal) "AI · ${item.tsText}" else "AI · 正在说..."
         holder.body.text = item.text
-        holder.bubble.alpha = if (item.isFinal) 1f else 0.82f
+        holder.bubble.alpha = if (item.isFinal) 1f else 0.88f
+
+        holder.bubble.setOnLongClickListener { v ->
+            val cm = v.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("OmniLive", item.text))
+            Toast.makeText(v.context, "已复制消息", Toast.LENGTH_SHORT).show()
+            true
+        }
     }
 
     override fun getItemCount(): Int = items.size

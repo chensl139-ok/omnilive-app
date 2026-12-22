@@ -28,5 +28,5 @@ jobs:
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniLive-ios-v1.0.2-unsigned
-          path: OmniLive-ios-v1.0.2-unsigned.ipa
+          name: OmniLive-ios-v1.1.0-unsigned
+          path: OmniLive-ios-v1.1.0-unsigned.ipa

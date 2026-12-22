@@ -2,6 +2,9 @@ package com.omnilive.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -10,6 +13,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -76,9 +81,12 @@ class MainActivity : AppCompatActivity() {
     private var negotiatedVideo: NegotiatedVideo? = null
     private var requirePlaybackAck = false
     private var callState = "idle" // idle | connecting | live | closing
+    private var currentOrbState = "idle"
     private var micMuted = false
     private var callStartMs = 0L
     private var activeConfirmRequestId: String? = null
+    private var pendingLaunchAction: String? = null // "camera" | "screen" | "hok"
+    @Volatile private var activityForeground = false
 
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
@@ -109,8 +117,13 @@ class MainActivity : AppCompatActivity() {
                 val sec = ((System.currentTimeMillis() - callStartMs) / 1000).toInt()
                 val mm = (sec / 60).toString().padStart(2, '0')
                 val ss = (sec % 60).toString().padStart(2, '0')
-                val tag = if (screenEngine.isActive) "屏幕共享中" else if (cameraEngine.isActive) "摄像头中" else "全双工"
-                binding.tvSubMeta.text = "$mm:$ss · $tag"
+                val route = binding.btnAudioRoute.text.toString()
+                val tag = when {
+                    screenEngine.isActive -> "实时屏幕流"
+                    cameraEngine.isActive -> "实时镜头流"
+                    else -> "全双工语音"
+                }
+                binding.tvSubMeta.text = "$mm:$ss · $route · $tag"
             }
             mainHandler.postDelayed(this, 60L)
         }
@@ -130,8 +143,26 @@ class MainActivity : AppCompatActivity() {
         mainHandler.post(uiTick)
     }
 
+    override fun onResume() {
+        super.onResume()
+        activityForeground = true
+        OmniAccessibilityService.instance?.hideStatusPill()
+    }
+
+    override fun onPause() {
+        activityForeground = false
+        if (callState == "live" && screenEngine.isActive) {
+            OmniAccessibilityService.instance?.showStatusPill("👁️ 实时共享屏幕中") {
+                runOnUiThread { triggerEmergencyStop() }
+            }
+        }
+        super.onPause()
+    }
+
     private fun initEngines() {
         phoneController = PhoneAgentController(this, configStore, object : PhoneControlUiBridge {
+            override fun isActivityForeground(): Boolean = activityForeground
+
             override fun onConfirmRequested(req: PhoneConfirmRequest) {
                 runOnUiThread { showConfirmCard(req) }
             }
@@ -146,6 +177,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     showBanner("$icon 手机操控 · ${record.summary}")
                 }
+            }
+
+            override fun onEmergencyStopTriggered() {
+                runOnUiThread { triggerEmergencyStop() }
             }
         })
 
@@ -179,11 +214,29 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        cameraEngine = CameraCaptureEngine(this, binding.cameraPreview) { jpegBytes ->
-            if (callState == "live") {
-                activeAdapter?.sendVideoJpeg(jpegBytes)
+        cameraEngine = CameraCaptureEngine(
+            context = this,
+            textureView = binding.cameraPreview,
+            getCaptureSamples = { audioEngine.getCaptureSamples() },
+            onEncodedFrame = { samples, key, encoded ->
+                if (callState == "live") {
+                    activeAdapter?.sendVideoEncoded("camera", samples, key, encoded)
+                }
+            },
+            onJpegFrame = { jpegBytes ->
+                if (callState == "live") {
+                    activeAdapter?.sendVideoJpeg(jpegBytes)
+                }
+            },
+            onStatsChanged = { label, fps ->
+                runOnUiThread {
+                    val fpsText = if (fps > 0) " · ${fps}fps" else ""
+                    binding.videoModeBadge.text = "● $label$fpsText"
+                    binding.tvVisionLiveBadge.text = "● 实时视觉$fpsText"
+                    binding.tvVisionLiveBadge.visibility = if (cameraEngine.isActive) View.VISIBLE else View.GONE
+                }
             }
-        }
+        )
 
         screenEngine = ScreenShareEngine(
             context = this,
@@ -201,8 +254,17 @@ class MainActivity : AppCompatActivity() {
             onStopped = {
                 runOnUiThread {
                     activeAdapter?.setVideoState("screen", false)
+                    binding.voiceOrb.setVisionActive(cameraEngine.isActive)
+                    binding.tvVisionLiveBadge.visibility = View.GONE
                     updateControls()
                     toast("屏幕共享已结束")
+                }
+            },
+            onStatsChanged = { label, fps ->
+                runOnUiThread {
+                    val fpsText = if (fps > 0) " · ${fps}fps" else ""
+                    binding.tvVisionLiveBadge.text = "● $label$fpsText"
+                    binding.tvVisionLiveBadge.visibility = if (screenEngine.isActive) View.VISIBLE else View.GONE
                 }
             }
         )
@@ -212,25 +274,98 @@ class MainActivity : AppCompatActivity() {
         binding.rvTranscripts.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         binding.rvTranscripts.adapter = transcriptAdapter
 
-        binding.btnCall.setOnClickListener {
+        binding.btnCall.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             if (callState == "idle") requestMicAndCall() else hangUp()
         }
-        binding.btnMic.setOnClickListener { toggleMic() }
-        binding.btnCamera.setOnClickListener { toggleCamera() }
-        binding.btnFlipCamera.setOnClickListener { cameraEngine.switchLens() }
-        binding.btnSnapshot.setOnClickListener { sendCameraSnapshot() }
-        binding.btnAudioRoute.setOnClickListener {
+        binding.voiceOrb.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            when {
+                callState == "idle" -> requestMicAndCall()
+                callState == "live" && currentOrbState == "speaking" -> manualInterrupt()
+            }
+        }
+        binding.chipVisionCamera.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (callState == "live") {
+                if (!cameraEngine.isActive) toggleCamera()
+            } else {
+                pendingLaunchAction = "camera"
+                requestMicAndCall()
+            }
+        }
+        binding.chipVisionScreen.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (callState == "live") {
+                if (!screenEngine.isActive) toggleScreenShare()
+            } else {
+                pendingLaunchAction = "screen"
+                requestMicAndCall()
+            }
+        }
+        binding.chipGameHok.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val prompt = "帮我打开王者荣耀，点开始游戏进入大厅，关掉弹窗，去邮件、活动和战令免费区领每日礼包，注意不要点任何付费充值。"
+            if (callState == "live") {
+                activeAdapter?.sendText(prompt)
+                toast("已派发王者荣耀托管任务")
+            } else {
+                pendingLaunchAction = "hok"
+                requestMicAndCall()
+            }
+        }
+        binding.chipPhoneAgent.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            showPhoneControlSheet()
+        }
+        binding.btnMic.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            toggleMic()
+        }
+        binding.btnCamera.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            toggleCamera()
+        }
+        binding.btnTorch.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val on = cameraEngine.toggleTorch()
+            binding.btnTorch.text = if (on) "关补光" else "补光"
+            binding.btnTorch.setTextColor(if (on) Color.parseColor("#FDE047") else Color.WHITE)
+        }
+        binding.btnFlipCamera.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            cameraEngine.switchLens()
+            binding.btnTorch.text = "补光"
+            binding.btnTorch.setTextColor(Color.WHITE)
+        }
+        binding.btnSnapshot.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            sendCameraSnapshot()
+        }
+        binding.btnAudioRoute.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             if (callState == "live") {
                 val label = audioEngine.cycleRoute()
                 toast("音频输出已切换：$label")
             }
         }
-        binding.btnScreenShare.setOnClickListener { toggleScreenShare() }
-        binding.btnEmergencyStop.setOnClickListener { triggerEmergencyStop() }
-        binding.btnInterrupt.setOnClickListener { manualInterrupt() }
-        binding.btnKeyboard.setOnClickListener {
+        binding.btnScreenShare.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            toggleScreenShare()
+        }
+        binding.btnEmergencyStop.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.REJECT)
+            triggerEmergencyStop()
+        }
+        binding.btnInterrupt.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            manualInterrupt()
+        }
+        binding.btnKeyboard.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             val show = binding.textComposer.visibility != View.VISIBLE
             binding.textComposer.visibility = if (show) View.VISIBLE else View.GONE
+            updateControls()
             if (show) binding.etTextInput.requestFocus()
         }
         binding.btnSendText.setOnClickListener { submitTextInput() }
@@ -254,7 +389,10 @@ class MainActivity : AppCompatActivity() {
         val cfg = configStore.getSettings(spec.id)
         binding.tvProviderName.text = spec.name
         binding.tvModelName.text = cfg.model.ifBlank { spec.vendor }
-        (binding.providerDot.background as? GradientDrawable)?.setColor(spec.accentHex)
+        binding.providerDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(spec.accentHex)
+        }
         binding.voiceOrb.setOrbState(if (callState == "idle") "idle" else "ready", spec.accentHex)
         binding.btnPhoneControl.setTextColor(
             if (configStore.phoneControlEnabled) Color.parseColor("#6EE7B7") else Color.parseColor("#94A3B8")
@@ -321,6 +459,17 @@ class MainActivity : AppCompatActivity() {
                                 return@runOnUiThread
                             }
                         updateControls()
+                        val action = pendingLaunchAction
+                        pendingLaunchAction = null
+                        when (action) {
+                            "camera" -> toggleCamera()
+                            "screen" -> toggleScreenShare()
+                            "hok" -> mainHandler.postDelayed({
+                                if (callState == "live") {
+                                    activeAdapter?.sendText("帮我打开王者荣耀，点开始游戏进入大厅，关掉弹窗，去邮件、活动和战令免费区领每日礼包，注意不要点任何付费充值。")
+                                }
+                            }, 500L)
+                        }
                     }
                 }
 
@@ -334,8 +483,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onTranscript(role: String, text: String, mode: String, final: Boolean, key: String) {
+                    if (final && text.isNotBlank()) {
+                        Log.i("OmniLive", "TRANSCRIPT [$role]: $text")
+                    }
                     runOnUiThread {
                         binding.emptyCard.visibility = View.GONE
+                        resizeOrb(if (cameraEngine.isActive) 92 else 124)
                         val count = transcriptAdapter.upsert(key, role, text, mode, final)
                         if (count > 0) binding.rvTranscripts.scrollToPosition(count - 1)
                     }
@@ -408,11 +561,18 @@ class MainActivity : AppCompatActivity() {
         screenEngine.stop()
         audioEngine.stop()
         hideConfirmCard()
+        OmniAccessibilityService.instance?.hideStatusPill()
+        OmniAccessibilityService.instance?.hideFloatingConfirm()
         LiveForegroundService.stop(this)
         binding.cameraStage.visibility = View.GONE
         binding.textComposer.visibility = View.GONE
-        binding.tvSubMeta.text = "独立直连 · 无需电脑"
-        setStatus("idle", label.ifBlank { "准备就绪 · 点击下方绿色按钮通话" })
+        binding.tvVisionLiveBadge.visibility = View.GONE
+        binding.voiceOrb.setVisionActive(false)
+        binding.emptyCard.visibility = View.VISIBLE
+        resizeOrb(186)
+        pendingLaunchAction = null
+        binding.tvSubMeta.text = "原生直连 · 实时音视频理解 · 离线 OCR 操控"
+        setStatus("idle", label.ifBlank { "准备就绪 · 轻点声纹球或下方绿色通话键" })
         updateControls()
     }
 
@@ -430,6 +590,9 @@ class MainActivity : AppCompatActivity() {
         if (cameraEngine.isActive) {
             cameraEngine.stop()
             binding.cameraStage.visibility = View.GONE
+            binding.tvVisionLiveBadge.visibility = View.GONE
+            binding.voiceOrb.setVisionActive(false)
+            resizeOrb(if (transcriptAdapter.itemCount > 0) 124 else 186)
             activeAdapter?.setVideoState("camera", false)
             updateControls()
             return
@@ -446,11 +609,34 @@ class MainActivity : AppCompatActivity() {
             screenEngine.stop()
             activeAdapter?.setVideoState("screen", false)
         }
-        val jpegMode = negotiatedVideo?.mode == "jpeg"
+        val neg = negotiatedVideo
+        val useStream = neg?.mode == "stream" && !neg.codec.isNullOrBlank()
+        val useJpeg = neg?.mode == "jpeg"
         binding.cameraStage.visibility = View.VISIBLE
-        binding.videoModeBadge.text = if (jpegMode) "摄像头 · JPEG 1fps 视觉流" else "摄像头预览 · 点「拍照问AI」"
-        cameraEngine.start(enableContinuousJpeg = jpegMode)
+        binding.emptyCard.visibility = View.GONE
+        binding.btnTorch.text = "补光"
+        binding.btnTorch.setTextColor(Color.WHITE)
+        resizeOrb(92)
+
+        val modeDesc = cameraEngine.start(
+            videoCodec = if (useStream) neg?.codec else null,
+            maxLongSide = neg?.maxLongSide ?: 640,
+            bitrateKbps = neg?.bitrateKbps ?: 600,
+            fps = neg?.fps ?: 8,
+            enableContinuousJpeg = useJpeg
+        )
+        val liveVision = cameraEngine.isStreamingVideo || useJpeg
+        if (cameraEngine.isStreamingVideo) {
+            activeAdapter?.setVideoState("camera", true)
+        }
+        binding.videoModeBadge.text = "● $modeDesc"
+        binding.voiceOrb.setVisionActive(liveVision)
+        binding.tvVisionLiveBadge.text = "● $modeDesc"
+        binding.tvVisionLiveBadge.visibility = if (liveVision) View.VISIBLE else View.GONE
         updateControls()
+        if (cameraEngine.isStreamingVideo) {
+            toast("已开启实时摄像头视觉理解，直接对准画面提问即可")
+        }
     }
 
     private fun sendCameraSnapshot() {
@@ -498,7 +684,10 @@ class MainActivity : AppCompatActivity() {
             if (neg?.codec != null) {
                 activeAdapter?.setVideoState("screen", true)
             }
-            showBanner("📺 $desc（切到其他 App 也可持续共享）")
+            binding.voiceOrb.setVisionActive(true)
+            binding.tvVisionLiveBadge.text = "● $desc"
+            binding.tvVisionLiveBadge.visibility = View.VISIBLE
+            showBanner("👁️ $desc（切到其他 App/游戏自动适配横竖屏）")
             updateControls()
         }.onFailure {
             toast("启动屏幕共享失败: ${it.message}")
@@ -515,6 +704,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun triggerEmergencyStop() {
         hideConfirmCard()
+        OmniAccessibilityService.instance?.hideStatusPill()
+        OmniAccessibilityService.instance?.hideFloatingConfirm()
         phoneController.emergencyStop()
         audioEngine.stopPlayback(null, null, "emergency_stop", requirePlaybackAck)
         activeAdapter?.cancelResponse()
@@ -549,9 +740,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setStatus(state: String, detail: String) {
+        currentOrbState = state
         binding.tvStatus.text = detail
         val spec = ProviderCatalog.byId(configStore.activeProviderId)
         binding.voiceOrb.setOrbState(state, spec.accentHex)
+    }
+
+    private fun resizeOrb(dp: Int) {
+        val px = (dp * resources.displayMetrics.density).toInt()
+        val lp = binding.voiceOrb.layoutParams
+        if (lp.width != px || lp.height != px) {
+            lp.width = px
+            lp.height = px
+            binding.voiceOrb.layoutParams = lp
+        }
     }
 
     private fun showBanner(text: String) {
@@ -563,6 +765,12 @@ class MainActivity : AppCompatActivity() {
         val isIdle = callState == "idle"
         val isLive = callState == "live"
         binding.btnCall.setBackgroundResource(if (isIdle) R.drawable.bg_call_start else R.drawable.bg_call_end)
+        binding.btnCall.setCompoundDrawablesWithIntrinsicBounds(
+            0,
+            if (isIdle) R.drawable.ic_call else R.drawable.ic_call_end,
+            0,
+            0
+        )
         binding.btnCall.text = when (callState) {
             "idle" -> "通话"
             "connecting" -> "连接"
@@ -573,19 +781,31 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnMic.isEnabled = isLive
         binding.btnMic.text = if (micMuted) "已静音" else "麦克风"
-        binding.btnMic.alpha = if (isLive) 1f else 0.4f
+        binding.btnMic.setCompoundDrawablesWithIntrinsicBounds(
+            0,
+            if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic,
+            0,
+            0
+        )
+        binding.btnMic.setBackgroundResource(if (isLive && !micMuted) R.drawable.bg_ctrl_btn_active else R.drawable.bg_ctrl_btn)
+        binding.btnMic.alpha = if (isLive) 1f else 0.42f
 
         binding.btnCamera.isEnabled = isLive
-        binding.btnCamera.text = if (cameraEngine.isActive) "关镜头" else "摄像头"
-        binding.btnCamera.alpha = if (isLive) 1f else 0.4f
+        binding.btnCamera.text = if (cameraEngine.isActive) "关镜头" else "实时视觉"
+        binding.btnCamera.setBackgroundResource(if (cameraEngine.isActive) R.drawable.bg_ctrl_btn_active else R.drawable.bg_ctrl_btn)
+        binding.btnCamera.alpha = if (isLive) 1f else 0.42f
 
         binding.btnInterrupt.isEnabled = isLive
-        binding.btnInterrupt.alpha = if (isLive) 1f else 0.4f
+        binding.btnInterrupt.alpha = if (isLive) 1f else 0.42f
+
+        val kbOpen = binding.textComposer.visibility == View.VISIBLE
         binding.btnKeyboard.isEnabled = isLive
-        binding.btnKeyboard.alpha = if (isLive) 1f else 0.4f
+        binding.btnKeyboard.setBackgroundResource(if (kbOpen && isLive) R.drawable.bg_ctrl_btn_active else R.drawable.bg_ctrl_btn)
+        binding.btnKeyboard.alpha = if (isLive) 1f else 0.42f
 
         binding.liveExtraStrip.visibility = if (isLive) View.VISIBLE else View.GONE
-        binding.btnScreenShare.text = if (screenEngine.isActive) "停止共享屏幕" else "共享屏幕"
+        binding.btnScreenShare.text = if (screenEngine.isActive) "⏹ 停止共享" else "🖥️ 共享屏幕"
+        binding.btnScreenShare.setBackgroundResource(if (screenEngine.isActive) R.drawable.bg_vision_pill else R.drawable.bg_pill)
     }
 
     private fun refreshMossVoices(silent: Boolean) {
@@ -884,11 +1104,24 @@ class MainActivity : AppCompatActivity() {
             text = "实时协议调试日志"
             textSize = 16f
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 16)
+            setPadding(0, 0, 0, 12)
         })
         val content = synchronized(debugLogs) {
-            debugLogs.takeLast(100).joinToString("\n").ifBlank { "暂无日志" }
+            debugLogs.takeLast(120).joinToString("\n").ifBlank { "暂无日志" }
         }
+        box.addView(Button(this).apply {
+            text = "复制全部日志"
+            setBackgroundColor(Color.parseColor("#1E293B"))
+            setTextColor(Color.parseColor("#7DD3FC"))
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = 16
+            layoutParams = lp
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("OmniLiveLogs", content))
+                toast("已复制协议日志到剪贴板")
+            }
+        })
         box.addView(TextView(this).apply {
             text = content
             textSize = 11f
@@ -903,8 +1136,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun appendLog(dir: String, event: String, summary: String) {
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val line = "[$ts] $dir $event: ${summary.take(180)}"
+        Log.i("OmniLive", line)
         synchronized(debugLogs) {
-            debugLogs.add("[$ts] $dir $event: ${summary.take(180)}")
+            debugLogs.add(line)
             if (debugLogs.size > 200) debugLogs.removeAt(0)
         }
     }

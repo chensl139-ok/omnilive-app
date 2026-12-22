@@ -9,8 +9,12 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import com.omnilive.app.model.AppConfigStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,8 +37,10 @@ data class PhoneActionRecord(
 )
 
 interface PhoneControlUiBridge {
+    fun isActivityForeground(): Boolean
     fun onConfirmRequested(req: PhoneConfirmRequest)
     fun onActionLogged(record: PhoneActionRecord)
+    fun onEmergencyStopTriggered()
 }
 
 /**
@@ -47,6 +53,9 @@ class PhoneAgentController(
     private val uiBridge: PhoneControlUiBridge
 ) {
     private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val execMutex = Mutex()
+    @Volatile private var lastThumbHash: IntArray? = null
+    @Volatile private var lastOcrElements: JSONArray = JSONArray()
     val recentActions = mutableListOf<PhoneActionRecord>()
 
     private val appPackages = mapOf(
@@ -76,11 +85,27 @@ class PhoneAgentController(
         "浏览器" to "com.android.chrome",
         "chrome" to "com.android.chrome",
         "相机" to "com.android.camera",
+        "王者荣耀" to "com.tencent.tmgp.sgame",
+        "王者" to "com.tencent.tmgp.sgame",
+        "honor of kings" to "com.tencent.tmgp.sgame",
+        "王者营地" to "com.tencent.gamehelper.smoba",
+        "和平精英" to "com.tencent.tmgp.pubgmhd",
+        "原神" to "com.miHoYo.Yuanshen",
+        "崩坏星穹铁道" to "com.miHoYo.hkrpg",
+        "星穹铁道" to "com.miHoYo.hkrpg",
+        "飞书" to "com.ss.android.lark",
+        "钉钉" to "com.alibaba.android.rimet",
+        "企业微信" to "com.tencent.wework",
+        "拼多多" to "com.xunmeng.pinduoduo",
+        "知乎" to "com.zhihu.android",
+        "携程" to "ctrip.android.view",
+        "滴滴" to "com.sdu.didi.psnger",
+        "大众点评" to "com.dianping.v1",
         "youtube" to "com.google.android.youtube",
         "spotify" to "com.spotify.music"
     )
 
-    private val lowRiskTools = setOf("phone_status", "phone_get_screen", "phone_swipe", "phone_copy_text")
+    private val lowRiskTools = setOf("phone_status", "phone_get_screen", "phone_wait", "phone_swipe", "phone_copy_text")
 
     fun resolveConfirmation(requestId: String, approved: Boolean) {
         pendingConfirmations.remove(requestId)?.complete(approved)
@@ -111,11 +136,20 @@ class PhoneAgentController(
 
     private fun summarize(toolName: String, args: JSONObject): String = when (toolName) {
         "phone_status" -> "查询手机状态与无障碍权限"
-        "phone_get_screen" -> "截取手机屏幕并读取可见控件"
+        "phone_get_screen" -> "截取手机屏幕并识别文字按钮"
+        "phone_wait" -> "等待 ${args.optDouble("seconds", 3.0).toInt().coerceIn(1, 8)} 秒加载"
+        "phone_tap_text" -> "精准点击文字「${args.optString("text")}」"
         "phone_tap" -> {
-            val rx = args.optDouble("rx", 0.5)
-            val ry = args.optDouble("ry", 0.5)
-            "点击屏幕位置 (${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
+            val cell = args.optString("grid_cell").trim().uppercase()
+            val reason = args.optString("reason").trim()
+            if (cell.isNotEmpty()) {
+                if (reason.isNotEmpty()) "点击格子 $cell「$reason」" else "点击格子 $cell"
+            } else {
+                val rx = args.optDouble("rx", 0.5)
+                val ry = args.optDouble("ry", 0.5)
+                if (reason.isNotEmpty()) "点击「$reason」(${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
+                else "点击屏幕位置 (${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
+            }
         }
         "phone_swipe" -> "滑动屏幕：${args.optString("direction", "up")}"
         "phone_key" -> "按下系统键：${args.optString("key", "back")}"
@@ -127,6 +161,7 @@ class PhoneAgentController(
     }
 
     private fun log(tool: String, summary: String, status: String, detail: String = ""): PhoneActionRecord {
+        Log.i("OmniLive", "PhoneAgent [$tool] $status: $summary ${if (detail.isNotBlank()) "($detail)" else ""}")
         val rec = PhoneActionRecord(tool, summary, status, detail)
         synchronized(recentActions) {
             recentActions.add(rec)
@@ -174,9 +209,19 @@ class PhoneAgentController(
             val reqId = UUID.randomUUID().toString().take(10)
             val deferred = CompletableDeferred<Boolean>()
             pendingConfirmations[reqId] = deferred
-            uiBridge.onConfirmRequested(PhoneConfirmRequest(reqId, toolName, summary, args.toString()))
+            val req = PhoneConfirmRequest(reqId, toolName, summary, args.toString())
+            val svc = OmniAccessibilityService.instance
+            if (!uiBridge.isActivityForeground() && svc != null) {
+                svc.showFloatingConfirm(req) { approved, switchAutoAll ->
+                    if (switchAutoAll) configStore.safetyMode = "auto_all"
+                    resolveConfirmation(reqId, approved)
+                }
+            } else {
+                uiBridge.onConfirmRequested(req)
+            }
             val approved = withTimeoutOrNull(25_000L) { deferred.await() }
             pendingConfirmations.remove(reqId)
+            svc?.hideFloatingConfirm()
             if (approved == null) {
                 log(toolName, summary, "timeout", "等待确认超时")
                 return JSONObject().put("ok", false).put("error", "timeout").put("message", "用户 25 秒内未确认，已取消。")
@@ -187,16 +232,27 @@ class PhoneAgentController(
             }
         }
 
-        return when (toolName) {
-            "phone_open_app" -> execOpenApp(args.optString("app_name"), summary)
-            "phone_open_url" -> execOpenUrl(args.optString("url"), summary)
-            "phone_copy_text" -> execCopyText(args.optString("text"), summary)
-            "phone_key" -> execKey(args.optString("key"), summary)
-            "phone_tap" -> execTap(args, summary)
-            "phone_swipe" -> execSwipe(args, summary)
-            "phone_input_text" -> execInputText(args.optString("text"), summary)
-            "phone_get_screen" -> execGetScreen(summary)
-            else -> JSONObject().put("ok", false).put("message", "不支持的工具: $toolName")
+        // Update floating AI status pill whenever controlling another app in foreground
+        OmniAccessibilityService.instance?.let { svc ->
+            if (!uiBridge.isActivityForeground() || toolName == "phone_open_app") {
+                svc.showStatusPill("AI · $summary") { uiBridge.onEmergencyStopTriggered() }
+            }
+        }
+
+        return execMutex.withLock {
+            when (toolName) {
+                "phone_open_app" -> execOpenApp(args.optString("app_name"), summary)
+                "phone_open_url" -> execOpenUrl(args.optString("url"), summary)
+                "phone_copy_text" -> execCopyText(args.optString("text"), summary)
+                "phone_key" -> execKey(args.optString("key"), summary)
+                "phone_tap_text" -> execTapText(args, summary)
+                "phone_tap" -> execTap(args, summary)
+                "phone_swipe" -> execSwipe(args, summary)
+                "phone_input_text" -> execInputText(args.optString("text"), summary)
+                "phone_get_screen" -> execGetScreen(summary)
+                "phone_wait" -> execWait(args, summary)
+                else -> JSONObject().put("ok", false).put("message", "不支持的工具: $toolName")
+            }
         }
     }
 
@@ -219,9 +275,13 @@ class PhoneAgentController(
             return JSONObject().put("ok", false).put("message", "未安装或无法启动「$raw」($pkg)")
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launch)
+        val launcherCtx: Context = OmniAccessibilityService.instance ?: context
+        launcherCtx.startActivity(launch)
         log("phone_open_app", summary, "done", pkg)
-        return JSONObject().put("ok", true).put("package", pkg).put("message", "已打开 $raw")
+        return JSONObject()
+            .put("ok", true)
+            .put("package", pkg)
+            .put("message", "已启动 $raw ($pkg)。若为大型应用或游戏，请先调用 phone_wait 等待加载，再调用 phone_get_screen 查看当前界面。")
     }
 
     private fun findInstalledPackageByLabel(label: String): String? {
@@ -275,16 +335,179 @@ class PhoneAgentController(
         return JSONObject().put("ok", ok).put("message", if (ok) "已按下 $k" else "按键执行失败")
     }
 
+    private suspend fun execWait(args: JSONObject, summary: String): JSONObject {
+        val sec = args.optDouble("seconds", 4.0).coerceIn(1.0, 8.0)
+        delay((sec * 1000).toLong())
+        val svc = OmniAccessibilityService.instance
+        val fg = svc?.getForegroundPackageName().orEmpty()
+        val shot = svc?.captureScreenshot(drawCoordGrid = true, runOcr = true)
+        if (shot != null) {
+            lastThumbHash = shot.thumbHash
+            lastOcrElements = shot.ocrElements
+        }
+        log("phone_wait", summary, "done", "fg=$fg ocr=${shot?.ocrElements?.length() ?: 0}")
+        return JSONObject().apply {
+            put("ok", true)
+            put("waited_seconds", sec)
+            put("foreground_package", fg)
+            if (shot != null) {
+                put("orientation", shot.orientation)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+            }
+            put("message", "已等待 ${sec}s 并完成屏幕 OCR 识别（${shot?.ocrElements?.length() ?: 0} 个文字按钮，见 ocr_elements）。按钮有文字请优先用 phone_tap_text(text) 像素级点击，无文字图标请用 phone_tap(grid_cell)。")
+        }
+    }
+
+    private suspend fun execTapText(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_tap_text", summary)
+        val query = args.optString("text").trim()
+        if (query.isEmpty()) return JSONObject().put("ok", false).put("message", "text 参数不能为空")
+
+        // Ensure fresh OCR + baseline screenshot before tapping
+        val beforeShot = svc.captureScreenshot(drawCoordGrid = false, runOcr = true)
+        val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
+        val ocrList = beforeShot?.ocrElements ?: lastOcrElements
+        if (beforeShot != null) {
+            lastThumbHash = beforeShot.thumbHash
+            lastOcrElements = beforeShot.ocrElements
+        }
+
+        // 1. Try Android Accessibility tree exact/substring match
+        // 2. Try ML Kit Chinese OCR exact/substring match
+        val matched = findInOcr(query, ocrList)
+            ?: svc.findVisibleNodeByText(query)?.let { Triple(query, it.first, it.second) }
+
+        if (matched == null) {
+            log("phone_tap_text", summary, "error", "未在当前画面识别到「$query」")
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "text_not_found")
+                put("ocr_elements", ocrList)
+                if (beforeShot != null) put("screenshot_data_url", beforeShot.dataUrl)
+                put("message", "当前屏幕未识别到文字「$query」。请查看 ocr_elements 里实际存在的文字重新调用 phone_tap_text，或对无文字图标改用 phone_tap(grid_cell)。")
+            }
+        }
+
+        val (matchedText, rx, ry) = matched
+        val ok = svc.tapNormalized(rx, ry)
+        if (ok) delay(1500)
+        val fg = svc.getForegroundPackageName()
+        val afterShot = svc.captureScreenshot(drawCoordGrid = true, lastTapRx = rx, lastTapRy = ry, runOcr = true)
+        val diffPct = OmniAccessibilityService.computeDiffPercent(beforeHash, afterShot?.thumbHash)
+        val changed = diffPct >= 1.5f
+        if (afterShot != null) {
+            lastThumbHash = afterShot.thumbHash
+            lastOcrElements = afterShot.ocrElements
+        }
+        log("phone_tap_text", summary, if (ok) "done" else "error", "match=$matchedText rx=$rx ry=$ry diff=${"%.1f".format(diffPct)}% changed=$changed")
+        return JSONObject().apply {
+            put("ok", ok)
+            put("matched_text", matchedText)
+            put("tapped_rx", rx)
+            put("tapped_ry", ry)
+            put("screen_changed", changed)
+            put("diff_percent", (diffPct * 10).toInt() / 10.0)
+            put("foreground_package", fg)
+            if (afterShot != null) {
+                put("orientation", afterShot.orientation)
+                put("ocr_elements", afterShot.ocrElements)
+                put("screenshot_data_url", afterShot.dataUrl)
+            }
+            put(
+                "message",
+                if (!ok) "点击手势被中断"
+                else if (changed) "已精准点击「$matchedText」并检测到界面已切换（变化率 ${"%.1f".format(diffPct)}%）。已附带新画面与 ocr_elements，请立刻执行下一步！"
+                else "已点击「$matchedText」，但画面变化极小（${"%.1f".format(diffPct)}%）。请检查是否需要点其他按钮或关闭按钮，切勿空等！"
+            )
+        }
+    }
+
+    private fun findInOcr(query: String, arr: JSONArray): Triple<String, Float, Float>? {
+        val q = query.trim().lowercase().replace(" ", "")
+        var partial: Triple<String, Float, Float>? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val raw = o.optString("text").trim()
+            val norm = raw.lowercase().replace(" ", "")
+            val rx = o.optDouble("rx", -1.0).toFloat()
+            val ry = o.optDouble("ry", -1.0).toFloat()
+            if (rx < 0f || ry < 0f) continue
+            if (norm == q) return Triple(raw, rx, ry)
+            if (partial == null && (norm.contains(q) || q.contains(norm))) {
+                partial = Triple(raw, rx, ry)
+            }
+        }
+        return partial
+    }
+
     private suspend fun execTap(args: JSONObject, summary: String): JSONObject {
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_tap", summary)
-        val ok = if (args.has("rx") && args.has("ry")) {
-            svc.tapNormalized(args.optDouble("rx", 0.5).toFloat(), args.optDouble("ry", 0.5).toFloat())
+        val cell = args.optString("grid_cell").trim().uppercase()
+        val sub = args.optString("sub", "center").trim().lowercase()
+        val resolvedFromCell = parseGridCell(cell, sub)
+        val rx = resolvedFromCell?.first ?: args.optDouble("rx", 0.5).toFloat()
+        val ry = resolvedFromCell?.second ?: args.optDouble("ry", 0.5).toFloat()
+        val beforeHash = lastThumbHash
+        val ok = if (resolvedFromCell != null || (args.has("rx") && args.has("ry"))) {
+            svc.tapNormalized(rx, ry)
         } else {
             svc.dispatchTap(args.optDouble("x", 540.0).toFloat(), args.optDouble("y", 1000.0).toFloat())
         }
-        log("phone_tap", summary, if (ok) "done" else "error")
-        return JSONObject().put("ok", ok).put("message", if (ok) "已完成点击" else "点击手势被中断")
+        if (ok) delay(1500)
+        val fg = svc.getForegroundPackageName()
+        val shot = svc.captureScreenshot(drawCoordGrid = true, lastTapRx = rx, lastTapRy = ry, runOcr = true)
+        val diffPct = OmniAccessibilityService.computeDiffPercent(beforeHash, shot?.thumbHash)
+        val changed = diffPct >= 1.5f
+        if (shot != null) {
+            lastThumbHash = shot.thumbHash
+            lastOcrElements = shot.ocrElements
+        }
+        log("phone_tap", summary, if (ok) "done" else "error", "cell=$cell rx=$rx ry=$ry diff=${"%.1f".format(diffPct)}% changed=$changed fg=$fg")
+        return JSONObject().apply {
+            put("ok", ok)
+            if (cell.isNotEmpty()) put("grid_cell", cell)
+            put("tapped_rx", rx)
+            put("tapped_ry", ry)
+            put("screen_changed", changed)
+            put("diff_percent", (diffPct * 10).toInt() / 10.0)
+            put("foreground_package", fg)
+            if (shot != null) {
+                put("orientation", shot.orientation)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+            }
+            put(
+                "message",
+                if (!ok) "点击手势被中断"
+                else if (changed) "已点击(${if (cell.isNotEmpty()) "格子 $cell" else "rx=$rx,ry=$ry"})，画面已变化（${"%.1f".format(diffPct)}%）。已附带最新截屏和 ocr_elements，请立刻继续下一步！"
+                else "⚠️ 警告：点击(${if (cell.isNotEmpty()) "格子 $cell" else "rx=$rx,ry=$ry"})后画面几乎没有变化（变化率 ${"%.1f".format(diffPct)}%），说明没有点中有效按钮！绝对不要再 phone_wait 等待，请改用 phone_tap_text 点击 ocr_elements 中的按钮文字，或看红圈偏差改点邻近格子！"
+            )
+        }
+    }
+
+    private fun parseGridCell(cell: String, sub: String): Pair<Float, Float>? {
+        if (cell.length < 2) return null
+        val colChar = cell[0]
+        if (colChar !in 'A'..'J') return null
+        val rowNum = cell.substring(1).toIntOrNull() ?: return null
+        if (rowNum !in 0..9) return null
+        val baseX = (colChar - 'A' + 0.5f) / 10f
+        val baseY = (rowNum + 0.5f) / 10f
+        val (dx, dy) = when (sub) {
+            "top", "up" -> 0f to -0.03f
+            "bottom", "down" -> 0f to 0.03f
+            "left" -> -0.03f to 0f
+            "right" -> 0.03f to 0f
+            "tl", "top_left" -> -0.03f to -0.03f
+            "tr", "top_right" -> 0.03f to -0.03f
+            "bl", "bottom_left" -> -0.03f to 0.03f
+            "br", "bottom_right" -> 0.03f to 0.03f
+            else -> 0f to 0f
+        }
+        return (baseX + dx).coerceIn(0.01f, 0.99f) to (baseY + dy).coerceIn(0.01f, 0.99f)
     }
 
     private suspend fun execSwipe(args: JSONObject, summary: String): JSONObject {
@@ -293,8 +516,14 @@ class PhoneAgentController(
         val dir = args.optString("direction", "up")
         val dist = args.optDouble("distance_ratio", 0.48).toFloat()
         val ok = svc.swipeDirection(dir, dist)
+        if (ok) delay(900)
+        val shot = svc.captureScreenshot(drawCoordGrid = true)
         log("phone_swipe", summary, if (ok) "done" else "error")
-        return JSONObject().put("ok", ok).put("message", if (ok) "已向 $dir 滑动" else "滑动失败")
+        return JSONObject().apply {
+            put("ok", ok)
+            if (shot != null) put("screenshot_data_url", shot.dataUrl)
+            put("message", if (ok) "已向 $dir 滑动并附带滑动后的最新截屏" else "滑动失败")
+        }
     }
 
     private fun execInputText(text: String, summary: String): JSONObject {
@@ -316,16 +545,28 @@ class PhoneAgentController(
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_get_screen", summary)
         val (w, h) = svc.getScreenMetrics()
-        val elements = svc.dumpVisibleUiElements(35)
-        val screenshot = svc.captureScreenshotDataUrl()
-        log("phone_get_screen", summary, "done", "控件=${elements.length()}")
+        val fg = svc.getForegroundPackageName()
+        val elements = svc.dumpVisibleUiElements(40)
+        val shot = svc.captureScreenshot(drawCoordGrid = true, runOcr = true)
+        if (shot != null) {
+            lastThumbHash = shot.thumbHash
+            lastOcrElements = shot.ocrElements
+        }
+        val orient = shot?.orientation ?: if (w > h) "landscape" else "portrait"
+        log("phone_get_screen", summary, "done", "fg=$fg orient=$orient 控件=${elements.length()} ocr=${shot?.ocrElements?.length() ?: 0}")
+        val hint = "已截取最新屏幕（$orient）并完成中文 OCR 识别（共 ${shot?.ocrElements?.length() ?: 0} 个文字项，见 ocr_elements）。点击带文字按钮请优先调用 phone_tap_text(text) 像素级命中，点击无文字图标（如关闭叉号 X）请调用 phone_tap(grid_cell)。"
         return JSONObject().apply {
             put("ok", true)
-            put("screen_width", w)
-            put("screen_height", h)
+            put("foreground_package", fg)
+            put("orientation", orient)
+            put("screen_width", shot?.width ?: w)
+            put("screen_height", shot?.height ?: h)
             put("ui_elements", elements)
-            if (screenshot != null) put("screenshot_data_url", screenshot)
-            put("message", "已读取当前屏幕，共识别 ${elements.length()} 个可见文本/按钮。")
+            if (shot != null) {
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+            }
+            put("message", hint)
         }
     }
 
@@ -356,17 +597,36 @@ class PhoneAgentController(
             ),
             ToolSpec(
                 "phone_get_screen",
-                "读取手机当前屏幕截图与所有可见按钮的文字和归一化坐标(rx, ry)，帮助模型看懂屏幕内容再决定点击哪里。",
+                "截取带 10x10 棋盘格子编号（列 A~J、行 0~9，即 A0~J9）的手机当前屏幕画面，并读取前台应用名与可见控件。请直接读出目标按钮所在的格子编号（如 E7、G2、I1）传给 phone_tap(grid_cell)。",
                 JSONObject().put("type", "object").put("properties", JSONObject()),
                 "async_query", true
             ),
             ToolSpec(
-                "phone_tap",
-                "点击手机屏幕指定位置，传归一化比例坐标 rx/ry（0.0 到 1.0）。",
+                "phone_wait",
+                "等待指定秒数（1~8秒）并自动回传最新棋盘网格截屏，用于等待游戏加载或动画完成。",
                 JSONObject().put("type", "object").put("properties", JSONObject()
-                    .put("rx", JSONObject().put("type", "number").put("description", "水平比例 0~1"))
-                    .put("ry", JSONObject().put("type", "number").put("description", "垂直比例 0~1"))
-                ).put("required", JSONArray().put("rx").put("ry")),
+                    .put("seconds", JSONObject().put("type", "number").put("description", "等待秒数，1 到 8"))
+                ).put("required", JSONArray().put("seconds")),
+                "async_query", true
+            ),
+            ToolSpec(
+                "phone_tap_text",
+                "【最推荐！像素级精准】按屏幕上的中文/英文按钮文字精准点击（底层用本地 OCR + 无障碍双重定位，完美适配 3D 游戏如王者荣耀中的「开始游戏」「确定」「活动」「一键领取」「领取」「邮件」「跳过」等所有带文字按钮），点击后自动返回是否生效(screen_changed)和最新截屏！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("text", JSONObject().put("type", "string").put("description", "屏幕上看到的按钮文字，例如 开始游戏、确定、活动、领取、一键领取"))
+                ).put("required", JSONArray().put("text")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_tap",
+                "按棋盘格编号点击无文字的图形图标（如弹窗右上角 X 关闭按钮、红点图标等）。直接传截图上格子编号 grid_cell（A0~J9）。有文字的按钮请优先使用 phone_tap_text！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("grid_cell", JSONObject().put("type", "string").put("description", "优先填写！截图棋盘格编号，列A~J、行0~9，例如 E7、G2、I1"))
+                    .put("sub", JSONObject().put("type", "string").put("description", "可选微调格子内位置：center/top/bottom/left/right/tl/tr/bl/br"))
+                    .put("rx", JSONObject().put("type", "number").put("description", "备用水平比例 0~1（填了 grid_cell 时可不填）"))
+                    .put("ry", JSONObject().put("type", "number").put("description", "备用垂直比例 0~1（填了 grid_cell 时可不填）"))
+                    .put("reason", JSONObject().put("type", "string").put("description", "要点击的按钮名称，如 开始游戏、关闭弹窗、活动、领取"))
+                ).put("required", JSONArray().put("grid_cell")),
                 "async_effect", false
             ),
             ToolSpec(
@@ -397,7 +657,7 @@ class PhoneAgentController(
             ),
             ToolSpec(
                 "phone_open_app",
-                "打开手机上的指定应用，如微信、支付宝、抖音、小红书、淘宝、美团、高德地图、B站、设置、网易云音乐等。",
+                "打开手机上的指定应用或游戏，如王者荣耀、王者营地、微信、支付宝、抖音、小红书、淘宝、美团、高德地图、B站、设置、网易云音乐等。",
                 JSONObject().put("type", "object").put("properties", JSONObject()
                     .put("app_name", JSONObject().put("type", "string"))
                 ).put("required", JSONArray().put("app_name")),

@@ -299,8 +299,9 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
             sess["persona"] = ["name": settings.personaName]
         }
         var inst = settings.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        inst += "\n你具备原生实时视觉理解能力，当用户开启摄像头或 ReplayKit 屏幕共享时，可直接连续观看实时视频流并即时回答画面中的问题，无需让用户拍照。"
         if phoneControlEnabled {
-            inst += "\n你可以调用工具在 iPhone 上打开应用、打开链接、复制文本或运行 Apple 快捷指令；触发敏感操作时先简短提示用户在屏幕上点允许。"
+            inst += "\n同时你可以调用工具在 iPhone 上打开应用、打开链接、复制文本或运行 Apple 快捷指令；触发敏感操作时先简短提示用户在屏幕上点允许。"
             sess["tools"] = IosPhoneToolCatalog.mossToolsJson()
         }
         if !inst.isEmpty { sess["instructions"] = String(inst.prefix(16000)) }

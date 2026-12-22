@@ -4,9 +4,10 @@ import ReplayKit
 import UIKit
 
 /// System-wide iPhone ReplayKit Broadcast Upload Extension.
-/// Captures scaled JPEG screen frames across ALL apps and hands them to the main OmniLive app via App Group.
+/// Captures memory-safe scaled screen frames (~3.5fps) across ALL apps/games and hands them to
+/// the main OmniLive app via App Group for real-time H.264 / JPEG visual understanding.
 class SampleHandler: RPBroadcastSampleHandler {
-    private let ciContext = CIContext()
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let appGroupId = "group.com.omnilive.app"
     private let filename = "latest_screen_frame.jpg"
     private var lastWriteTime: TimeInterval = 0
@@ -18,24 +19,24 @@ class SampleHandler: RPBroadcastSampleHandler {
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         guard sampleBufferType == .video else { return }
         let now = Date().timeIntervalSince1970
-        guard now - lastWriteTime >= 0.9 else { return }
+        guard now - lastWriteTime >= 0.28 else { return }
         lastWriteTime = now
 
-        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let ci = CIImage(cvPixelBuffer: pb)
-        guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return }
-        let img = UIImage(cgImage: cg)
+        autoreleasepool {
+            guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            let ci = CIImage(cvPixelBuffer: pb)
+            let extent = ci.extent
+            let longest = max(extent.width, extent.height)
+            let scale = min(1.0, 640.0 / max(1, longest))
+            let scaledCi = scale < 1.0 ? ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : ci
+            guard let cg = ciContext.createCGImage(scaledCi, from: scaledCi.extent) else { return }
+            let img = UIImage(cgImage: cg)
+            guard let jpeg = img.jpegData(compressionQuality: 0.68),
+                  let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else { return }
 
-        let longest = max(img.size.width, img.size.height)
-        let scale = min(1.0, 640.0 / max(1, longest))
-        let target = CGSize(width: img.size.width * scale, height: img.size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: target)
-        let scaled = renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: target)) }
-        guard let jpeg = scaled.jpegData(compressionQuality: 0.72),
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else { return }
-
-        let url = container.appendingPathComponent(filename)
-        try? jpeg.write(to: url, options: .atomic)
+            let url = container.appendingPathComponent(filename)
+            try? jpeg.write(to: url, options: .atomic)
+        }
     }
 
     override func broadcastFinished() {
