@@ -197,6 +197,7 @@ class OpenAiRealtimeAdapter(
         val res = runCatching { listener.onExecuteTool(name, args) }
             .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
         res.remove("screenshot_data_url")
+        res.remove("screenshot_caption")
         if (closed.get()) return
         ws?.send(JSONObject().put("type", "conversation.item.create").put(
             "item", JSONObject().put("type", "function_call_output").put("call_id", callId).put("output", res.toString())

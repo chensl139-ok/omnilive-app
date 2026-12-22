@@ -20,6 +20,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.hypot
 
 data class PhoneConfirmRequest(
     val requestId: String,
@@ -43,9 +45,20 @@ interface PhoneControlUiBridge {
     fun onEmergencyStopTriggered()
 }
 
+data class TextMatchCandidate(
+    val text: String,
+    val rx: Float,
+    val ry: Float,
+    val score: Int
+)
+
 /**
- * On-device Android Phone Controller bridging Live AI Tool Calling to AccessibilityService,
- * PackageManager, AudioManager, ClipboardManager, and Intents with tiered safety confirmation.
+ * High-Precision On-Device Android Phone Controller:
+ * - Tier 1: phone_tap_text(text, near?, position?, index?) — element-split Chinese OCR + A11y tree + fuzzy fallback
+ * - Tier 2: phone_tap_id(id) — Set-of-Mark (#1..#N) exact bounding-box center click (incl. icon-only buttons & red dots)
+ * - Tier 3: phone_zoom(corner/grid_cell) + phone_tap(zoom_cell="Z1..Z36") — 3x Native-Res Sniper Zoom (±20px precision!)
+ * - Auto Miss Recovery: when a tap does not change the page (verified via OCR-overlap + pixel-diff),
+ *   automatically crops and returns a 3x magnified Z1..Z36 sniper view centered on the red crosshair!
  */
 class PhoneAgentController(
     private val context: Context,
@@ -54,8 +67,15 @@ class PhoneAgentController(
 ) {
     private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val execMutex = Mutex()
+
     @Volatile private var lastThumbHash: IntArray? = null
+    @Volatile private var lastOcrTokens: List<OcrToken> = emptyList()
     @Volatile private var lastOcrElements: JSONArray = JSONArray()
+    @Volatile private var lastMarks: List<ScreenMark> = emptyList()
+    @Volatile private var lastGridCols: Int = 16
+    @Volatile private var lastGridRows: Int = 8
+    @Volatile private var activeZoomRegion: ZoomRegion? = null
+
     val recentActions = mutableListOf<PhoneActionRecord>()
 
     private val appPackages = mapOf(
@@ -105,7 +125,14 @@ class PhoneAgentController(
         "spotify" to "com.spotify.music"
     )
 
-    private val lowRiskTools = setOf("phone_status", "phone_get_screen", "phone_wait", "phone_swipe", "phone_copy_text")
+    private val lowRiskTools = setOf(
+        "phone_status",
+        "phone_get_screen",
+        "phone_zoom",
+        "phone_wait",
+        "phone_swipe",
+        "phone_copy_text"
+    )
 
     fun resolveConfirmation(requestId: String, approved: Boolean) {
         pendingConfirmations.remove(requestId)?.complete(approved)
@@ -136,19 +163,34 @@ class PhoneAgentController(
 
     private fun summarize(toolName: String, args: JSONObject): String = when (toolName) {
         "phone_status" -> "查询手机状态与无障碍权限"
-        "phone_get_screen" -> "截取手机屏幕并识别文字按钮"
-        "phone_wait" -> "等待 ${args.optDouble("seconds", 3.0).toInt().coerceIn(1, 8)} 秒加载"
-        "phone_tap_text" -> "精准点击文字「${args.optString("text")}」"
-        "phone_tap" -> {
+        "phone_get_screen" -> "截屏并标注可点目标编号"
+        "phone_zoom" -> {
+            val corner = args.optString("corner").trim()
             val cell = args.optString("grid_cell").trim().uppercase()
             val reason = args.optString("reason").trim()
-            if (cell.isNotEmpty()) {
-                if (reason.isNotEmpty()) "点击格子 $cell「$reason」" else "点击格子 $cell"
-            } else {
-                val rx = args.optDouble("rx", 0.5)
-                val ry = args.optDouble("ry", 0.5)
-                if (reason.isNotEmpty()) "点击「$reason」(${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
-                else "点击屏幕位置 (${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
+            val where = corner.ifEmpty { cell.ifEmpty { "目标区域" } }
+            if (reason.isNotEmpty()) "3倍放大瞄准「$reason」($where)" else "3倍放大瞄准区域($where)"
+        }
+        "phone_wait" -> "等待 ${args.optDouble("seconds", 3.0).toInt().coerceIn(1, 8)} 秒加载"
+        "phone_tap_text" -> "精准点击文字「${args.optString("text")}」"
+        "phone_tap_id" -> {
+            val id = args.optInt("id", -1)
+            val reason = args.optString("reason").trim()
+            if (reason.isNotEmpty()) "精准点击编号 #$id「$reason」" else "精准点击编号 #$id"
+        }
+        "phone_tap" -> {
+            val zCell = args.optString("zoom_cell").trim().uppercase()
+            val cell = args.optString("grid_cell").trim().uppercase()
+            val reason = args.optString("reason").trim()
+            when {
+                zCell.isNotEmpty() -> if (reason.isNotEmpty()) "狙击点击 $zCell「$reason」" else "狙击点击 $zCell"
+                cell.isNotEmpty() -> if (reason.isNotEmpty()) "点击格子 $cell「$reason」" else "点击格子 $cell"
+                else -> {
+                    val rx = args.optDouble("rx", 0.5)
+                    val ry = args.optDouble("ry", 0.5)
+                    if (reason.isNotEmpty()) "点击「$reason」(${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
+                    else "点击屏幕位置 (${(rx * 100).toInt()}%, ${(ry * 100).toInt()}%)"
+                }
             }
         }
         "phone_swipe" -> "滑动屏幕：${args.optString("direction", "up")}"
@@ -170,6 +212,18 @@ class PhoneAgentController(
         uiBridge.onActionLogged(rec)
         return rec
     }
+
+    private fun updateScreenState(shot: CapturedScreen) {
+        lastThumbHash = shot.thumbHash
+        lastOcrTokens = shot.ocrTokens
+        lastOcrElements = shot.ocrElements
+        lastMarks = shot.marks
+        lastGridCols = shot.gridCols
+        lastGridRows = shot.gridRows
+    }
+
+    private fun gridRangeHint(cols: Int, rows: Int): String =
+        "A1~${'A' + (cols - 1)}$rows（${cols}列×${rows}行）"
 
     suspend fun executeTool(toolName: String, args: JSONObject): JSONObject {
         val summary = summarize(toolName, args)
@@ -199,7 +253,6 @@ class PhoneAgentController(
             }
         }
 
-        // Tiered confirmation gate
         val needConfirm = when (configStore.safetyMode) {
             "confirm_all" -> true
             "auto_all" -> false
@@ -232,7 +285,6 @@ class PhoneAgentController(
             }
         }
 
-        // Update floating AI status pill whenever controlling another app in foreground
         OmniAccessibilityService.instance?.let { svc ->
             if (!uiBridge.isActivityForeground() || toolName == "phone_open_app") {
                 svc.showStatusPill("AI · $summary") { uiBridge.onEmergencyStopTriggered() }
@@ -246,6 +298,8 @@ class PhoneAgentController(
                 "phone_copy_text" -> execCopyText(args.optString("text"), summary)
                 "phone_key" -> execKey(args.optString("key"), summary)
                 "phone_tap_text" -> execTapText(args, summary)
+                "phone_tap_id" -> execTapId(args, summary)
+                "phone_zoom" -> execZoom(args, summary)
                 "phone_tap" -> execTap(args, summary)
                 "phone_swipe" -> execSwipe(args, summary)
                 "phone_input_text" -> execInputText(args.optString("text"), summary)
@@ -277,11 +331,12 @@ class PhoneAgentController(
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val launcherCtx: Context = OmniAccessibilityService.instance ?: context
         launcherCtx.startActivity(launch)
+        activeZoomRegion = null
         log("phone_open_app", summary, "done", pkg)
         return JSONObject()
             .put("ok", true)
             .put("package", pkg)
-            .put("message", "已启动 $raw ($pkg)。若为大型应用或游戏，请先调用 phone_wait 等待加载，再调用 phone_get_screen 查看当前界面。")
+            .put("message", "已启动 $raw ($pkg)。若为大型应用或游戏，请先调用 phone_wait 等待加载，再根据截图上的编号 #1..#N 或文字继续操作。")
     }
 
     private fun findInstalledPackageByLabel(label: String): String? {
@@ -331,6 +386,7 @@ class PhoneAgentController(
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_key", summary)
         val ok = svc.performSystemKey(k)
+        activeZoomRegion = null
         log("phone_key", summary, if (ok) "done" else "error")
         return JSONObject().put("ok", ok).put("message", if (ok) "已按下 $k" else "按键执行失败")
     }
@@ -340,174 +396,330 @@ class PhoneAgentController(
         delay((sec * 1000).toLong())
         val svc = OmniAccessibilityService.instance
         val fg = svc?.getForegroundPackageName().orEmpty()
-        val shot = svc?.captureScreenshot(drawCoordGrid = true, runOcr = true)
-        if (shot != null) {
-            lastThumbHash = shot.thumbHash
-            lastOcrElements = shot.ocrElements
-        }
-        log("phone_wait", summary, "done", "fg=$fg ocr=${shot?.ocrElements?.length() ?: 0}")
+        val shot = svc?.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+        activeZoomRegion = null
+        if (shot != null) updateScreenState(shot)
+        log("phone_wait", summary, "done", "fg=$fg ocr=${shot?.ocrTokens?.size ?: 0} marks=${shot?.marks?.size ?: 0}")
+        val range = shot?.let { gridRangeHint(it.gridCols, it.gridRows) } ?: "A1~P8"
         return JSONObject().apply {
             put("ok", true)
             put("waited_seconds", sec)
             put("foreground_package", fg)
             if (shot != null) {
                 put("orientation", shot.orientation)
+                put("grid_range", range)
+                put("marks", shot.marksJson)
                 put("ocr_elements", shot.ocrElements)
                 put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
             }
-            put("message", "已等待 ${sec}s 并完成屏幕 OCR 识别（${shot?.ocrElements?.length() ?: 0} 个文字按钮，见 ocr_elements）。按钮有文字请优先用 phone_tap_text(text) 像素级点击，无文字图标请用 phone_tap(grid_cell)。")
+            put("message", "已等待 ${sec}s 并标注了 ${shot?.marks?.size ?: 0} 个可点编号（#1..#${shot?.marks?.size ?: 0}）。有文字按钮用 phone_tap_text，有编号图标用 phone_tap_id(id)，无编号小图标请先 phone_zoom 放大瞄准！")
         }
     }
 
+    /**
+     * Tier-1 Pinpoint Tap by Text:
+     * Element-split Chinese OCR + Accessibility tree + multi-occurrence disambiguation (near / position / index)
+     * + smart page-change verification + auto 3x sniper-zoom recovery if missed!
+     */
     private suspend fun execTapText(args: JSONObject, summary: String): JSONObject {
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_tap_text", summary)
         val query = args.optString("text").trim()
         if (query.isEmpty()) return JSONObject().put("ok", false).put("message", "text 参数不能为空")
+        val near = args.optString("near").trim()
+        val position = args.optString("position").trim().lowercase()
+        val index = args.optInt("index", 1).coerceAtLeast(1)
 
-        // Ensure fresh OCR + baseline screenshot before tapping
-        val beforeShot = svc.captureScreenshot(drawCoordGrid = false, runOcr = true)
+        val fgBefore = svc.getForegroundPackageName()
+        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = true)
         val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
-        val ocrList = beforeShot?.ocrElements ?: lastOcrElements
-        if (beforeShot != null) {
-            lastThumbHash = beforeShot.thumbHash
-            lastOcrElements = beforeShot.ocrElements
+        val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
+        val beforeMarks = beforeShot?.marks ?: lastMarks
+        if (beforeShot != null) updateScreenState(beforeShot)
+
+        // Build unified candidate list from split OCR + Accessibility marks
+        val pool = mutableListOf<Triple<String, Float, Float>>()
+        for (t in beforeOcr) pool.add(Triple(t.text, t.rx, t.ry))
+        for (m in beforeMarks) {
+            if (m.kind == "ui" && !m.label.startsWith("图标")) {
+                pool.add(Triple(m.label, m.rx, m.ry))
+            }
         }
 
-        // 1. Try Android Accessibility tree exact/substring match
-        // 2. Try ML Kit Chinese OCR exact/substring match
-        val matched = findInOcr(query, ocrList)
-            ?: svc.findVisibleNodeByText(query)?.let { Triple(query, it.first, it.second) }
-
-        if (matched == null) {
+        val (picked, totalMatches) = selectBestTextCandidate(query, pool, near, position, index)
+        if (picked == null) {
+            // Re-send annotated screenshot so model immediately sees real labels & marks
+            val annotated = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+            if (annotated != null) updateScreenState(annotated)
             log("phone_tap_text", summary, "error", "未在当前画面识别到「$query」")
             return JSONObject().apply {
                 put("ok", false)
                 put("error", "text_not_found")
-                put("ocr_elements", ocrList)
-                if (beforeShot != null) put("screenshot_data_url", beforeShot.dataUrl)
-                put("message", "当前屏幕未识别到文字「$query」。请查看 ocr_elements 里实际存在的文字重新调用 phone_tap_text，或对无文字图标改用 phone_tap(grid_cell)。")
+                put("marks", annotated?.marksJson ?: beforeShot?.marksJson ?: JSONArray())
+                put("ocr_elements", annotated?.ocrElements ?: beforeShot?.ocrElements ?: lastOcrElements)
+                if (annotated != null) {
+                    put("screenshot_data_url", annotated.dataUrl)
+                    put("screenshot_caption", fullScreenCaption(annotated))
+                }
+                put("message", "当前屏幕未识别到文字「$query」。请直接查看 marks 编号改用 phone_tap_id(id)，或对无文字图标先调 phone_zoom(corner/grid_cell) 放大瞄准！")
             }
         }
 
-        val (matchedText, rx, ry) = matched
-        val ok = svc.tapNormalized(rx, ry)
-        if (ok) delay(1500)
-        val fg = svc.getForegroundPackageName()
-        val afterShot = svc.captureScreenshot(drawCoordGrid = true, lastTapRx = rx, lastTapRy = ry, runOcr = true)
-        val diffPct = OmniAccessibilityService.computeDiffPercent(beforeHash, afterShot?.thumbHash)
-        val changed = diffPct >= 1.5f
-        if (afterShot != null) {
-            lastThumbHash = afterShot.thumbHash
-            lastOcrElements = afterShot.ocrElements
+        return performTapAndVerify(
+            svc = svc,
+            toolName = "phone_tap_text",
+            summary = summary,
+            rx = picked.rx,
+            ry = picked.ry,
+            tapDesc = "文字「${picked.text}」",
+            beforeHash = beforeHash,
+            beforeOcr = beforeOcr,
+            fgBefore = fgBefore,
+            extraFields = {
+                put("matched_text", picked.text)
+                if (totalMatches > 1) put("other_matches_count", totalMatches - 1)
+            }
+        )
+    }
+
+    /**
+     * Tier-2 Set-of-Mark (#1..#N) Zero-Error Tap:
+     * Clicks the exact pixel center of mark #id from the latest annotated screen!
+     */
+    private suspend fun execTapId(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_tap_id", summary)
+        val id = args.optInt("id", -1)
+        val mark = lastMarks.firstOrNull { it.id == id }
+        if (mark == null) {
+            val shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+            if (shot != null) updateScreenState(shot)
+            log("phone_tap_id", summary, "error", "编号 #$id 不存在(当前共 ${lastMarks.size} 个)")
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "mark_not_found")
+                put("marks", shot?.marksJson ?: JSONArray())
+                if (shot != null) {
+                    put("screenshot_data_url", shot.dataUrl)
+                    put("screenshot_caption", fullScreenCaption(shot))
+                }
+                put("message", "当前屏幕没有编号 #$id。已刷新截屏并重新标注 #1..#${lastMarks.size}，请按新编号调用 phone_tap_id。")
+            }
         }
-        log("phone_tap_text", summary, if (ok) "done" else "error", "match=$matchedText rx=$rx ry=$ry diff=${"%.1f".format(diffPct)}% changed=$changed")
+
+        val fgBefore = svc.getForegroundPackageName()
+        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = false)
+        val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
+        val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
+
+        return performTapAndVerify(
+            svc = svc,
+            toolName = "phone_tap_id",
+            summary = summary,
+            rx = mark.rx,
+            ry = mark.ry,
+            tapDesc = "编号 #${mark.id}「${mark.label}」",
+            beforeHash = beforeHash,
+            beforeOcr = beforeOcr,
+            fgBefore = fgBefore,
+            extraFields = {
+                put("mark_id", mark.id)
+                put("mark_label", mark.label)
+                put("mark_kind", mark.kind)
+            }
+        )
+    }
+
+    /**
+     * Tier-3 3x Native-Resolution Sniper Zoom:
+     * Crops a crystal-clear ~3x magnified window with a 6x6 sniper grid (Z1..Z36) for tiny icons,
+     * avatars, top-right X buttons, and dense game HUDs!
+     */
+    private suspend fun execZoom(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_zoom", summary)
+        val corner = args.optString("corner").trim().lowercase().ifEmpty { null }
+        val cell = args.optString("grid_cell").trim().uppercase()
+        val (w, h) = svc.getScreenMetrics()
+        val isLand = w > h
+        val (cols, rows) = OmniAccessibilityService.gridDimensions(isLand)
+        val fromCell = if (cell.isNotEmpty()) parseGridCell(cell, "center", cols, rows) else null
+        val cx = fromCell?.first ?: args.optDouble("rx", 0.5).toFloat()
+        val cy = fromCell?.second ?: args.optDouble("ry", 0.5).toFloat()
+
+        val zoom = svc.captureZoomRegion(cx, cy, corner)
+        if (zoom == null) {
+            log("phone_zoom", summary, "error", "放大截屏失败")
+            return JSONObject().put("ok", false).put("message", "放大截屏失败，请稍后重试。")
+        }
+        activeZoomRegion = zoom.region
+        log("phone_zoom", summary, "done", "corner=${corner ?: cell} ocr=${zoom.ocrTokens.size}")
         return JSONObject().apply {
-            put("ok", ok)
-            put("matched_text", matchedText)
-            put("tapped_rx", rx)
-            put("tapped_ry", ry)
-            put("screen_changed", changed)
-            put("diff_percent", (diffPct * 10).toInt() / 10.0)
-            put("foreground_package", fg)
-            if (afterShot != null) {
-                put("orientation", afterShot.orientation)
-                put("ocr_elements", afterShot.ocrElements)
-                put("screenshot_data_url", afterShot.dataUrl)
-            }
+            put("ok", true)
+            put("orientation", zoom.orientation)
+            put("zoom_grid", "Z1~Z36 (6x6)")
+            put("ocr_elements", zoom.ocrElements)
+            put("screenshot_data_url", zoom.dataUrl)
             put(
-                "message",
-                if (!ok) "点击手势被中断"
-                else if (changed) "已精准点击「$matchedText」并检测到界面已切换（变化率 ${"%.1f".format(diffPct)}%）。已附带新画面与 ocr_elements，请立刻执行下一步！"
-                else "已点击「$matchedText」，但画面变化极小（${"%.1f".format(diffPct)}%）。请检查是否需要点其他按钮或关闭按钮，切勿空等！"
+                "screenshot_caption",
+                "这是目标区域的【3倍高清放大狙击图】，已叠加 6×6 精准狙击格 Z1~Z36（每格中心有黄点）。请直接读出你要点的小图标/头像/叉号正中心所在的 Z 编号，立即调用 phone_tap(zoom_cell=\"Z...\") 一击命中！"
             )
+            put("message", "已放大 3 倍并叠加 Z1~Z36 狙击格！请看清目标图标中心对应的 Z 编号（例如 Z8、Z14），立刻调用 phone_tap(zoom_cell=\"Z...\") 精准点击。")
         }
     }
 
-    private fun findInOcr(query: String, arr: JSONArray): Triple<String, Float, Float>? {
-        val q = query.trim().lowercase().replace(" ", "")
-        var partial: Triple<String, Float, Float>? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val raw = o.optString("text").trim()
-            val norm = raw.lowercase().replace(" ", "")
-            val rx = o.optDouble("rx", -1.0).toFloat()
-            val ry = o.optDouble("ry", -1.0).toFloat()
-            if (rx < 0f || ry < 0f) continue
-            if (norm == q) return Triple(raw, rx, ry)
-            if (partial == null && (norm.contains(q) || q.contains(norm))) {
-                partial = Triple(raw, rx, ry)
-            }
-        }
-        return partial
-    }
-
+    /**
+     * Precision Coordinate Tap:
+     * Priority: zoom_cell (Z1..Z36, ±20px) -> grid_cell (A1..P8 landscape / A1..H16 portrait) -> rx/ry
+     * Always captures a fresh baseline right before tapping, verifies real page change via OCR-overlap,
+     * and automatically attaches a 3x Sniper Zoom crop centered on the red crosshair if the tap missed!
+     */
     private suspend fun execTap(args: JSONObject, summary: String): JSONObject {
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_tap", summary)
+        val zoomCell = args.optString("zoom_cell").trim().uppercase()
         val cell = args.optString("grid_cell").trim().uppercase()
         val sub = args.optString("sub", "center").trim().lowercase()
-        val resolvedFromCell = parseGridCell(cell, sub)
-        val rx = resolvedFromCell?.first ?: args.optDouble("rx", 0.5).toFloat()
-        val ry = resolvedFromCell?.second ?: args.optDouble("ry", 0.5).toFloat()
-        val beforeHash = lastThumbHash
-        val ok = if (resolvedFromCell != null || (args.has("rx") && args.has("ry"))) {
-            svc.tapNormalized(rx, ry)
+
+        val (w, h) = svc.getScreenMetrics()
+        val (defCols, defRows) = OmniAccessibilityService.gridDimensions(w > h)
+        val cols = if ((w > h) == (lastGridCols > lastGridRows)) lastGridCols else defCols
+        val rows = if ((w > h) == (lastGridCols > lastGridRows)) lastGridRows else defRows
+
+        val resolvedZoom = if (zoomCell.isNotEmpty()) activeZoomRegion?.resolveZoomCell(zoomCell, sub) else null
+        if (zoomCell.isNotEmpty() && resolvedZoom == null) {
+            log("phone_tap", summary, "error", "无效的 zoom_cell=$zoomCell 或当前无放大区域")
+            return JSONObject().put("ok", false).put(
+                "message",
+                "zoom_cell「$zoomCell」无效或尚未调用 phone_zoom。请先调用 phone_zoom(corner/grid_cell) 获取 Z1~Z36 放大图。"
+            )
+        }
+        val resolvedCell = if (resolvedZoom == null && cell.isNotEmpty()) parseGridCell(cell, sub, cols, rows) else null
+        val rx = resolvedZoom?.first ?: resolvedCell?.first ?: args.optDouble("rx", 0.5).toFloat()
+        val ry = resolvedZoom?.second ?: resolvedCell?.second ?: args.optDouble("ry", 0.5).toFloat()
+
+        val fgBefore = svc.getForegroundPackageName()
+        // ALWAYS take fresh baseline right before tapping so 3D game change detection is never stale!
+        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = false)
+        val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
+        val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
+
+        val tapDesc = when {
+            resolvedZoom != null -> "狙击格 $zoomCell"
+            resolvedCell != null -> "格子 $cell"
+            else -> "坐标(${"%.3f".format(rx)}, ${"%.3f".format(ry)})"
+        }
+
+        return performTapAndVerify(
+            svc = svc,
+            toolName = "phone_tap",
+            summary = summary,
+            rx = rx,
+            ry = ry,
+            tapDesc = tapDesc,
+            beforeHash = beforeHash,
+            beforeOcr = beforeOcr,
+            fgBefore = fgBefore,
+            extraFields = {
+                if (zoomCell.isNotEmpty()) put("zoom_cell", zoomCell)
+                if (cell.isNotEmpty()) put("grid_cell", cell)
+            }
+        )
+    }
+
+    /**
+     * Shared tap + wait + smart OCR/pixel change verification + Automatic 3x Miss-Recovery Sniper Zoom!
+     */
+    private suspend fun performTapAndVerify(
+        svc: OmniAccessibilityService,
+        toolName: String,
+        summary: String,
+        rx: Float,
+        ry: Float,
+        tapDesc: String,
+        beforeHash: IntArray?,
+        beforeOcr: List<OcrToken>,
+        fgBefore: String,
+        extraFields: JSONObject.() -> Unit = {}
+    ): JSONObject {
+        val ok = svc.tapNormalized(rx, ry)
+        if (ok) delay(1350)
+        val fgAfter = svc.getForegroundPackageName()
+
+        // Capture full annotated screen AND simultaneously build a 3x native-res sniper crop around (rx, ry)
+        // in case verification detects a miss — ZERO extra takeScreenshot() delay!
+        val afterShot = svc.captureScreenshot(
+            drawOverlay = true,
+            lastTapRx = rx,
+            lastTapRy = ry,
+            runOcr = true,
+            includeMarks = true,
+            autoZoomCenter = rx to ry
+        )
+        val change = OmniAccessibilityService.evaluateScreenChange(
+            beforeHash = beforeHash,
+            afterHash = afterShot?.thumbHash,
+            beforeOcr = beforeOcr,
+            afterOcr = afterShot?.ocrTokens ?: emptyList(),
+            fgBefore = fgBefore,
+            fgAfter = fgAfter
+        )
+        if (afterShot != null) updateScreenState(afterShot)
+
+        val missedAndZoomed = ok && !change.changed && afterShot?.zoomDataUrl != null && afterShot.zoomRegion != null
+        if (missedAndZoomed) {
+            activeZoomRegion = afterShot!!.zoomRegion
         } else {
-            svc.dispatchTap(args.optDouble("x", 540.0).toFloat(), args.optDouble("y", 1000.0).toFloat())
+            activeZoomRegion = null
         }
-        if (ok) delay(1500)
-        val fg = svc.getForegroundPackageName()
-        val shot = svc.captureScreenshot(drawCoordGrid = true, lastTapRx = rx, lastTapRy = ry, runOcr = true)
-        val diffPct = OmniAccessibilityService.computeDiffPercent(beforeHash, shot?.thumbHash)
-        val changed = diffPct >= 1.5f
-        if (shot != null) {
-            lastThumbHash = shot.thumbHash
-            lastOcrElements = shot.ocrElements
-        }
-        log("phone_tap", summary, if (ok) "done" else "error", "cell=$cell rx=$rx ry=$ry diff=${"%.1f".format(diffPct)}% changed=$changed fg=$fg")
+
+        log(
+            toolName,
+            summary,
+            if (ok) "done" else "error",
+            "desc=$tapDesc rx=${"%.3f".format(rx)} ry=${"%.3f".format(ry)} diff=${"%.1f".format(change.pixelDiffPct)}% ocrOverlap=${if (change.ocrOverlap >= 0) "${(change.ocrOverlap * 100).toInt()}%" else "n/a"} changed=${change.changed} autoZoom=$missedAndZoomed fg=$fgAfter"
+        )
+
         return JSONObject().apply {
             put("ok", ok)
-            if (cell.isNotEmpty()) put("grid_cell", cell)
-            put("tapped_rx", rx)
-            put("tapped_ry", ry)
-            put("screen_changed", changed)
-            put("diff_percent", (diffPct * 10).toInt() / 10.0)
-            put("foreground_package", fg)
-            if (shot != null) {
-                put("orientation", shot.orientation)
-                put("ocr_elements", shot.ocrElements)
-                put("screenshot_data_url", shot.dataUrl)
+            extraFields()
+            put("tapped_rx", (rx * 1000).toInt() / 1000.0)
+            put("tapped_ry", (ry * 1000).toInt() / 1000.0)
+            put("screen_changed", change.changed)
+            put("diff_percent", (change.pixelDiffPct * 10).toInt() / 10.0)
+            if (change.ocrOverlap >= 0f) put("ocr_overlap", (change.ocrOverlap * 100).toInt() / 100.0)
+            put("change_reason", change.reason)
+            put("foreground_package", fgAfter)
+            if (afterShot != null) {
+                put("orientation", afterShot.orientation)
+                put("grid_range", gridRangeHint(afterShot.gridCols, afterShot.gridRows))
+                put("marks", afterShot.marksJson)
+                put("ocr_elements", afterShot.ocrElements)
+                if (missedAndZoomed) {
+                    // Send the crystal-clear 3x Sniper Zoom with red crosshair directly!
+                    put("auto_zoom_active", true)
+                    put("zoom_grid", "Z1~Z36 (6x6)")
+                    put("screenshot_data_url", afterShot.zoomDataUrl)
+                    put(
+                        "screenshot_caption",
+                        "⚠️ 上次点击点偏了！这是以红十字（上次实际落点）为中心的【3倍高清放大狙击图】，已叠加 Z1~Z36 狙击格。请看清目标按钮/图标相对于红十字的准确位置，直接调用 phone_tap(zoom_cell=\"Z...\") 一击修正！若目标不在放大框内，可改用 phone_tap_text 或 phone_tap_id。"
+                    )
+                } else {
+                    put("screenshot_data_url", afterShot.dataUrl)
+                    put("screenshot_caption", fullScreenCaption(afterShot))
+                }
             }
             put(
                 "message",
-                if (!ok) "点击手势被中断"
-                else if (changed) "已点击(${if (cell.isNotEmpty()) "格子 $cell" else "rx=$rx,ry=$ry"})，画面已变化（${"%.1f".format(diffPct)}%）。已附带最新截屏和 ocr_elements，请立刻继续下一步！"
-                else "⚠️ 警告：点击(${if (cell.isNotEmpty()) "格子 $cell" else "rx=$rx,ry=$ry"})后画面几乎没有变化（变化率 ${"%.1f".format(diffPct)}%），说明没有点中有效按钮！绝对不要再 phone_wait 等待，请改用 phone_tap_text 点击 ocr_elements 中的按钮文字，或看红圈偏差改点邻近格子！"
+                when {
+                    !ok -> "点击手势被中断"
+                    change.changed -> "已点击 $tapDesc，界面已切换（${change.reason}）。已附带新画面及 #1..#${afterShot?.marks?.size ?: 0} 编号标注，请立刻执行下一步！"
+                    missedAndZoomed -> "⚠️ 点击 $tapDesc 未触发界面切换（${change.reason}），大概率点偏了！已自动将红十字周围放大 3 倍并标注 Z1~Z36 狙击格：请看清红十字偏了多少，直接调用 phone_tap(zoom_cell=\"Z...\") 精准命中，绝对不要谎称点开了或空等！"
+                    else -> "⚠️ 点击 $tapDesc 后画面几乎未变化（${change.reason}）。请改用 phone_tap_text、phone_tap_id 或 phone_zoom 精准修正，不要空等！"
+                }
             )
         }
-    }
-
-    private fun parseGridCell(cell: String, sub: String): Pair<Float, Float>? {
-        if (cell.length < 2) return null
-        val colChar = cell[0]
-        if (colChar !in 'A'..'J') return null
-        val rowNum = cell.substring(1).toIntOrNull() ?: return null
-        if (rowNum !in 0..9) return null
-        val baseX = (colChar - 'A' + 0.5f) / 10f
-        val baseY = (rowNum + 0.5f) / 10f
-        val (dx, dy) = when (sub) {
-            "top", "up" -> 0f to -0.03f
-            "bottom", "down" -> 0f to 0.03f
-            "left" -> -0.03f to 0f
-            "right" -> 0.03f to 0f
-            "tl", "top_left" -> -0.03f to -0.03f
-            "tr", "top_right" -> 0.03f to -0.03f
-            "bl", "bottom_left" -> -0.03f to 0.03f
-            "br", "bottom_right" -> 0.03f to 0.03f
-            else -> 0f to 0f
-        }
-        return (baseX + dx).coerceIn(0.01f, 0.99f) to (baseY + dy).coerceIn(0.01f, 0.99f)
     }
 
     private suspend fun execSwipe(args: JSONObject, summary: String): JSONObject {
@@ -516,13 +728,20 @@ class PhoneAgentController(
         val dir = args.optString("direction", "up")
         val dist = args.optDouble("distance_ratio", 0.48).toFloat()
         val ok = svc.swipeDirection(dir, dist)
+        activeZoomRegion = null
         if (ok) delay(900)
-        val shot = svc.captureScreenshot(drawCoordGrid = true)
+        val shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+        if (shot != null) updateScreenState(shot)
         log("phone_swipe", summary, if (ok) "done" else "error")
         return JSONObject().apply {
             put("ok", ok)
-            if (shot != null) put("screenshot_data_url", shot.dataUrl)
-            put("message", if (ok) "已向 $dir 滑动并附带滑动后的最新截屏" else "滑动失败")
+            if (shot != null) {
+                put("marks", shot.marksJson)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
+            }
+            put("message", if (ok) "已向 $dir 滑动并附带滑动后的标注截屏" else "滑动失败")
         }
     }
 
@@ -531,7 +750,6 @@ class PhoneAgentController(
             ?: return noAccessibilityError("phone_input_text", summary)
         val ok = svc.inputTextIntoFocusedField(text)
         if (!ok) {
-            // Fallback: copy to clipboard so user can paste
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("OmniLive", text))
             log("phone_input_text", summary, "done", "未找到焦点输入框，已复制到剪贴板")
@@ -546,28 +764,36 @@ class PhoneAgentController(
             ?: return noAccessibilityError("phone_get_screen", summary)
         val (w, h) = svc.getScreenMetrics()
         val fg = svc.getForegroundPackageName()
-        val elements = svc.dumpVisibleUiElements(40)
-        val shot = svc.captureScreenshot(drawCoordGrid = true, runOcr = true)
-        if (shot != null) {
-            lastThumbHash = shot.thumbHash
-            lastOcrElements = shot.ocrElements
-        }
+        val shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+        activeZoomRegion = null
+        if (shot != null) updateScreenState(shot)
         val orient = shot?.orientation ?: if (w > h) "landscape" else "portrait"
-        log("phone_get_screen", summary, "done", "fg=$fg orient=$orient 控件=${elements.length()} ocr=${shot?.ocrElements?.length() ?: 0}")
-        val hint = "已截取最新屏幕（$orient）并完成中文 OCR 识别（共 ${shot?.ocrElements?.length() ?: 0} 个文字项，见 ocr_elements）。点击带文字按钮请优先调用 phone_tap_text(text) 像素级命中，点击无文字图标（如关闭叉号 X）请调用 phone_tap(grid_cell)。"
+        val range = shot?.let { gridRangeHint(it.gridCols, it.gridRows) } ?: "A1~P8"
+        log("phone_get_screen", summary, "done", "fg=$fg orient=$orient marks=${shot?.marks?.size ?: 0} ocr=${shot?.ocrTokens?.size ?: 0}")
+        val hint = "已截取最新屏幕（$orient，网格 $range）并标注 ${shot?.marks?.size ?: 0} 个编号目标（marks）。" +
+            "【精准点击规则】1) 带文字按钮用 phone_tap_text(text)；2) 图中已标数字编号的按钮/红点/叉号直接用 phone_tap_id(id)；" +
+            "3) 未标号的小图标/头像/小宠物，请先调 phone_zoom(corner 或 grid_cell) 放大 3 倍看 Z1~Z36 再点，绝不点偏！"
         return JSONObject().apply {
             put("ok", true)
             put("foreground_package", fg)
             put("orientation", orient)
+            put("grid_range", range)
             put("screen_width", shot?.width ?: w)
             put("screen_height", shot?.height ?: h)
-            put("ui_elements", elements)
             if (shot != null) {
+                put("marks", shot.marksJson)
                 put("ocr_elements", shot.ocrElements)
                 put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
             }
             put("message", hint)
         }
+    }
+
+    private fun fullScreenCaption(shot: CapturedScreen): String {
+        val range = gridRangeHint(shot.gridCols, shot.gridRows)
+        return "这是刚截取的手机全屏画面（${shot.orientation}，网格 $range，且用数字小标签 1~${shot.marks.size} 标注了识别到的控件/文字/图标框，红十字表示上次点击落点）。" +
+            "有文字优先 phone_tap_text；有数字编号直接 phone_tap_id(id)；无编号的小图标/头像/关闭X请先用 phone_zoom 放大 3 倍后再用 phone_tap(zoom_cell) 精准点击！"
     }
 
     private fun noAccessibilityError(tool: String, summary: String): JSONObject {
@@ -580,6 +806,135 @@ class PhoneAgentController(
     }
 
     companion object {
+        /**
+         * Parses an aspect-matched grid cell (Landscape: A1..P8 16x8; Portrait: A1..H16 8x16).
+         * Gracefully clamps legacy row 0 (e.g. A0) to row 1 so the model never hard-fails on habit.
+         */
+        fun parseGridCell(
+            cell: String,
+            sub: String = "center",
+            cols: Int = 16,
+            rows: Int = 8
+        ): Pair<Float, Float>? {
+            val clean = cell.trim().uppercase()
+            if (clean.length < 2) return null
+            val colChar = clean[0]
+            val maxColChar = ('A'.code + cols - 1).toChar()
+            if (colChar !in 'A'..maxColChar) return null
+            val rawRow = clean.substring(1).toIntOrNull() ?: return null
+            val rowIdx = when {
+                rawRow == 0 -> 0 // backward-compat clamp for legacy A0 habit
+                rawRow in 1..rows -> rawRow - 1
+                else -> return null
+            }
+            val colIdx = colChar - 'A'
+            val cellW = 1f / cols
+            val cellH = 1f / rows
+            val (dx, dy) = ZoomRegion.subCellOffset(sub, cellW, cellH)
+            val rx = (colIdx + 0.5f) * cellW + dx
+            val ry = (rowIdx + 0.5f) * cellH + dy
+            return rx.coerceIn(0.005f, 0.995f) to ry.coerceIn(0.005f, 0.995f)
+        }
+
+        /**
+         * Multi-occurrence, anchor-aware, fuzzy-resilient text matcher for phone_tap_text.
+         * Returns Pair(selectedCandidate, totalMatchedCount).
+         */
+        fun selectBestTextCandidate(
+            query: String,
+            pool: List<Triple<String, Float, Float>>,
+            near: String = "",
+            position: String = "",
+            index: Int = 1
+        ): Pair<TextMatchCandidate?, Int> {
+            val q = query.trim().lowercase().replace(" ", "")
+            if (q.isEmpty()) return null to 0
+
+            val exact = mutableListOf<TextMatchCandidate>()
+            val substr = mutableListOf<TextMatchCandidate>()
+            val fuzzy = mutableListOf<TextMatchCandidate>()
+
+            for ((raw, rx, ry) in pool) {
+                val norm = raw.trim().lowercase().replace(" ", "")
+                if (norm.isEmpty()) continue
+                when {
+                    norm == q -> exact.add(TextMatchCandidate(raw, rx, ry, 100))
+                    norm.contains(q) -> {
+                        val lenPenalty = (norm.length - q.length).coerceAtMost(20)
+                        substr.add(TextMatchCandidate(raw, rx, ry, 85 - lenPenalty))
+                    }
+                    q.contains(norm) && norm.length >= 2 -> {
+                        substr.add(TextMatchCandidate(raw, rx, ry, 75))
+                    }
+                    q.length >= 2 && norm.length >= 2 -> {
+                        val common = q.count { it in norm }
+                        val ratio = common.toFloat() / maxOf(q.length, norm.length).toFloat()
+                        if (ratio >= 0.66f) {
+                            fuzzy.add(TextMatchCandidate(raw, rx, ry, (ratio * 60).toInt()))
+                        }
+                    }
+                }
+            }
+
+            // Deduplicate candidates pointing to essentially the same screen point
+            fun dedupe(list: List<TextMatchCandidate>): List<TextMatchCandidate> {
+                val out = mutableListOf<TextMatchCandidate>()
+                for (c in list.sortedByDescending { it.score }) {
+                    if (out.none { hypot((it.rx - c.rx).toDouble(), (it.ry - c.ry).toDouble()) < 0.03 }) {
+                        out.add(c)
+                    }
+                }
+                return out
+            }
+
+            val candidates = when {
+                exact.isNotEmpty() -> dedupe(exact)
+                substr.isNotEmpty() -> dedupe(substr)
+                fuzzy.isNotEmpty() -> dedupe(fuzzy)
+                else -> return null to 0
+            }
+
+            if (candidates.size == 1) return candidates[0] to 1
+
+            // 1. Anchor disambiguation via `near` (e.g. text="去领奖", near="战令")
+            if (near.isNotBlank()) {
+                val nq = near.trim().lowercase().replace(" ", "")
+                val anchor = pool.firstOrNull { it.first.trim().lowercase().replace(" ", "") == nq }
+                    ?: pool.firstOrNull {
+                        val ln = it.first.trim().lowercase().replace(" ", "")
+                        ln.contains(nq) || nq.contains(ln)
+                    }
+                if (anchor != null) {
+                    // Weight vertical alignment (same row) strongly for list-row buttons!
+                    val bestNear = candidates.minByOrNull { c ->
+                        val dx = abs(c.rx - anchor.second)
+                        val dy = abs(c.ry - anchor.third)
+                        dy * 2.5f + dx
+                    }
+                    if (bestNear != null) return bestNear to candidates.size
+                }
+            }
+
+            // 2. Positional disambiguation
+            val posPicked = when (position.trim().lowercase()) {
+                "top", "up" -> candidates.minByOrNull { it.ry }
+                "bottom", "down" -> candidates.maxByOrNull { it.ry }
+                "left" -> candidates.minByOrNull { it.rx }
+                "right" -> candidates.maxByOrNull { it.rx }
+                "top_left", "tl" -> candidates.minByOrNull { it.rx + it.ry }
+                "top_right", "tr" -> candidates.minByOrNull { (1f - it.rx) + it.ry }
+                "bottom_left", "bl" -> candidates.minByOrNull { it.rx + (1f - it.ry) }
+                "bottom_right", "br" -> candidates.minByOrNull { (1f - it.rx) + (1f - it.ry) }
+                else -> null
+            }
+            if (posPicked != null) return posPicked to candidates.size
+
+            // 3. Deterministic reading order (top-to-bottom, left-to-right) + 1-based index
+            val ordered = candidates.sortedWith(compareBy<TextMatchCandidate> { (it.ry * 16).toInt() }.thenBy { it.rx })
+            val pickIdx = (index - 1).coerceIn(0, ordered.lastIndex)
+            return ordered[pickIdx] to ordered.size
+        }
+
         private data class ToolSpec(
             val name: String,
             val desc: String,
@@ -597,13 +952,25 @@ class PhoneAgentController(
             ),
             ToolSpec(
                 "phone_get_screen",
-                "截取带 10x10 棋盘格子编号（列 A~J、行 0~9，即 A0~J9）的手机当前屏幕画面，并读取前台应用名与可见控件。请直接读出目标按钮所在的格子编号（如 E7、G2、I1）传给 phone_tap(grid_cell)。",
+                "截取手机当前屏幕，叠加精准网格（横屏 A1~P8 / 竖屏 A1~H16）并为所有可点控件、文字按钮和红点/关闭X图标标注数字编号（#1..#N）。请优先使用 phone_tap_text 或 phone_tap_id(id) 零误差点击！",
                 JSONObject().put("type", "object").put("properties", JSONObject()),
                 "async_query", true
             ),
             ToolSpec(
+                "phone_zoom",
+                "【小图标/头像/关闭叉号专用！3倍高清放大镜】将屏幕指定角落或格子区域按原生高分辨率放大 3 倍，并叠加 6×6 精准狙击格 Z1~Z36。凡是要点击无文字小图标（如左上角玩家头像、弹窗右上角X叉号、右下角宠物、顶栏小图标），先调 phone_zoom 再调 phone_tap(zoom_cell) 即可零偏差一击命中！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("corner", JSONObject().put("type", "string").put("description", "优先填写快捷区域：top_left / top_right / bottom_left / bottom_right / top / bottom / left / right / center"))
+                    .put("grid_cell", JSONObject().put("type", "string").put("description", "或填全屏网格编号（如 B1、O2、N7），以该格为中心放大 3 倍"))
+                    .put("rx", JSONObject().put("type", "number").put("description", "备用中心横坐标 0~1"))
+                    .put("ry", JSONObject().put("type", "number").put("description", "备用中心纵坐标 0~1"))
+                    .put("reason", JSONObject().put("type", "string").put("description", "要放大瞄准的目标名称，如 左上角头像、关闭叉号、右下角宠物"))
+                ),
+                "async_query", true
+            ),
+            ToolSpec(
                 "phone_wait",
-                "等待指定秒数（1~8秒）并自动回传最新棋盘网格截屏，用于等待游戏加载或动画完成。",
+                "等待指定秒数（1~8秒）并自动回传最新标注截屏（含 #1..#N 编号与文字列表），用于等待游戏或页面加载完成。",
                 JSONObject().put("type", "object").put("properties", JSONObject()
                     .put("seconds", JSONObject().put("type", "number").put("description", "等待秒数，1 到 8"))
                 ).put("required", JSONArray().put("seconds")),
@@ -611,22 +978,35 @@ class PhoneAgentController(
             ),
             ToolSpec(
                 "phone_tap_text",
-                "【最推荐！像素级精准】按屏幕上的中文/英文按钮文字精准点击（底层用本地 OCR + 无障碍双重定位，完美适配 3D 游戏如王者荣耀中的「开始游戏」「确定」「活动」「一键领取」「领取」「邮件」「跳过」等所有带文字按钮），点击后自动返回是否生效(screen_changed)和最新截屏！",
+                "【第1推荐·像素级零误差】按屏幕按钮文字精准点击（底层本地拆词 OCR + 无障碍树双引擎，支持多个同名按钮用 near/position/index 区分，如 text='去领奖', near='战令'）。点击后自动校验页面是否真实变化！",
                 JSONObject().put("type", "object").put("properties", JSONObject()
-                    .put("text", JSONObject().put("type", "string").put("description", "屏幕上看到的按钮文字，例如 开始游戏、确定、活动、领取、一键领取"))
+                    .put("text", JSONObject().put("type", "string").put("description", "屏幕上看到的按钮文字，例如 开始游戏、确定、活动、领取、收下、一键领取"))
+                    .put("near", JSONObject().put("type", "string").put("description", "可选：当屏幕有多个同名按钮时，指定它旁边的参考文字（例如 near='战令' 或 near='邮件'）"))
+                    .put("position", JSONObject().put("type", "string").put("description", "可选方位筛选：top/bottom/left/right/top_left/top_right/bottom_left/bottom_right"))
+                    .put("index", JSONObject().put("type", "integer").put("description", "可选：多个同名按钮时选第几个（从 1 开始，按从上到下、从左到右）"))
                 ).put("required", JSONArray().put("text")),
                 "async_effect", false
             ),
             ToolSpec(
-                "phone_tap",
-                "按棋盘格编号点击无文字的图形图标（如弹窗右上角 X 关闭按钮、红点图标等）。直接传截图上格子编号 grid_cell（A0~J9）。有文字的按钮请优先使用 phone_tap_text！",
+                "phone_tap_id",
+                "【第2推荐·编号零误差】直接点击截屏上标注的数字编号 #id（涵盖无文字的原生图标按钮、拆词文字按钮、红点图标和关闭X图标），100% 精准命中框中心！",
                 JSONObject().put("type", "object").put("properties", JSONObject()
-                    .put("grid_cell", JSONObject().put("type", "string").put("description", "优先填写！截图棋盘格编号，列A~J、行0~9，例如 E7、G2、I1"))
-                    .put("sub", JSONObject().put("type", "string").put("description", "可选微调格子内位置：center/top/bottom/left/right/tl/tr/bl/br"))
-                    .put("rx", JSONObject().put("type", "number").put("description", "备用水平比例 0~1（填了 grid_cell 时可不填）"))
-                    .put("ry", JSONObject().put("type", "number").put("description", "备用垂直比例 0~1（填了 grid_cell 时可不填）"))
-                    .put("reason", JSONObject().put("type", "string").put("description", "要点击的按钮名称，如 开始游戏、关闭弹窗、活动、领取"))
-                ).put("required", JSONArray().put("grid_cell")),
+                    .put("id", JSONObject().put("type", "integer").put("description", "截屏上绿色/橙色/红色小标签里的数字编号（如 1、12、24）"))
+                    .put("reason", JSONObject().put("type", "string").put("description", "要点击的目标名称"))
+                ).put("required", JSONArray().put("id")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_tap",
+                "按狙击格 zoom_cell（Z1~Z36，最准！）或全屏网格 grid_cell（横屏 A1~P8 / 竖屏 A1~H16）点击无文字图标。若上次点偏，系统会自动返回 3 倍放大狙击图，直接填 zoom_cell 即可修正命中！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("zoom_cell", JSONObject().put("type", "string").put("description", "最精准！在 3 倍放大狙击图上看到的格子编号 Z1~Z36（例如 Z8、Z14）"))
+                    .put("grid_cell", JSONObject().put("type", "string").put("description", "全屏网格编号（横屏 A1~P8，竖屏 A1~H16，例如 B1、O2）"))
+                    .put("sub", JSONObject().put("type", "string").put("description", "可选格内微调：center/top/bottom/left/right/tl/tr/bl/br"))
+                    .put("rx", JSONObject().put("type", "number").put("description", "备用水平比例 0~1"))
+                    .put("ry", JSONObject().put("type", "number").put("description", "备用垂直比例 0~1"))
+                    .put("reason", JSONObject().put("type", "string").put("description", "要点击的目标名称，如 左上角头像、关闭弹窗X、右下角宠物"))
+                ),
                 "async_effect", false
             ),
             ToolSpec(

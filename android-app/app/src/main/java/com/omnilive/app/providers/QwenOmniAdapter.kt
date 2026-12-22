@@ -127,6 +127,7 @@ class QwenOmniAdapter(
                         val res = runCatching { listener.onExecuteTool(name, runCatching { JSONObject(argsStr) }.getOrDefault(JSONObject())) }
                             .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
                         res.remove("screenshot_data_url")
+                        res.remove("screenshot_caption")
                         ws?.send(JSONObject().put("type", "conversation.item.create").put(
                             "item", JSONObject().put("type", "function_call_output").put("call_id", cid).put("output", res.toString())
                         ).toString())

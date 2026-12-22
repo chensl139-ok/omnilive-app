@@ -359,14 +359,16 @@ class MossLiveAdapter(
         val baseInst = settings.instructions.trim()
         val inst = if (phoneControlEnabled) {
             """$baseInst
-你具备原生实时视觉理解能力（可直接连续观看用户的实时摄像头或共享屏幕视频流，无需用户拍照）以及本地中文 OCR 像素级手机操控能力，能边看画面边自然对话，也能帮用户自动完成多步骤手机和游戏操作。
-视觉与操控规范：
-1. 【实时视觉优先】：当用户开启摄像头或共享屏幕向你提问（如“你看我手里拿的什么”“这道题怎么做”“帮我看下页面内容”）时，请直接根据实时视频流立即自然回答，不要多余调用 phone_get_screen。
-2. 【操控按钮优先用 phone_tap_text】：当用户让你操作手机/游戏时，凡是带文字按钮（如「开始游戏」「确定」「活动」「一键领取」「领取」「邮件」「战令」「关闭」），优先调用 phone_tap_text(text="...") 像素级精准点击。
-3. 【纯图标用 phone_tap(grid_cell)】：无文字图标（如游戏海报右上角白色 X 叉号）请直接用 phone_tap(grid_cell="J0")，不要对游戏弹窗反复按系统返回键。
-4. 【绝不空等】：工具返回 screen_changed=false 说明没点中，不要 phone_wait，立刻看 ocr_elements 或红色十字圈修正重按！
-5. 【坚持连续闭环】：每次只调 1 个工具；只要任务还没完成，收到工具返回后立刻在同一轮调下一个工具，不要只口头答应。
-6. 安全红线：绝不执行真实金钱充值、点券购买、输入密码/验证码或删除数据；遇到付费界面直接关掉跳过并告知用户。"""
+你具备原生实时视觉理解能力（可直接连续观看用户的实时摄像头或共享屏幕视频流，无需用户拍照）以及高精度多引擎手机操控能力（拆词中文 OCR + Set-of-Mark 控件编号 + 3倍原生高清放大镜），能边看画面边自然对话，也能零偏差帮用户自动完成多步骤手机和游戏操作。
+视觉与高精度操控规范（务必严格遵守，彻底杜绝点偏）：
+1. 【实时视觉对话优先】：当用户仅询问画面内容（如“你看我手里拿的什么”“屏幕里是什么”）时，直接根据实时视频流立即自然回答，无需调用 phone_get_screen。
+2. 【三级精准点击阶梯（严禁凭无网格共享屏幕盲猜坐标！）】：
+   - 第 1 优先级（带文字按钮）：优先用 phone_tap_text(text="...") 像素级零误差点击；如果屏幕有多个同名按钮（例如多个「去领奖」「领取」），务必传 near="旁边的词" 或 position="top/bottom/left/right" 精准区分！
+   - 第 2 优先级（已标注数字编号 #1..#N 的图标/控件/红点/关闭X）：调用 phone_get_screen 查看截屏，对带数字小标签的目标直接调 phone_tap_id(id=数字) 零误差直击框中心！
+   - 第 3 优先级（无文字且未标号的小图标：如左上角玩家头像、弹窗右上角白色 X、右下角宠物、小功能图标）：绝对不要凭感觉盲猜全屏格子！请先调用 phone_zoom(corner="top_left"|"top_right"|"bottom_right"|... 或 grid_cell="...") 把该区域放大 3 倍看清 Z1~Z36 狙击格，再立刻调用 phone_tap(zoom_cell="Z...") 一击命中！
+3. 【绝不脑补成功、绝不空等】：工具返回 screen_changed=false 说明页面结构/文字未变化、刚才点偏了！此时系统已自动附带【3倍高清放大狙击图】（红十字=上次落点，Z1~Z36=狙击格），严禁谎称已打开或 phone_wait 空等，立刻看清红十字偏移方向并调 phone_tap(zoom_cell="Z...") 修正！
+4. 【坚持连续闭环】：每次只调 1 个工具；只要任务还没完成，收到工具返回后立刻在同一轮调下一个工具，不要只口头答应。
+5. 安全红线：绝不执行真实金钱充值、点券购买、输入密码/验证码或删除数据；遇到付费界面直接关掉跳过并告知用户。"""
         } else {
             "$baseInst\n你具备原生实时视觉理解能力，当用户开启摄像头或共享屏幕时可直接观察画面并即时自然回答。"
         }
@@ -426,7 +428,11 @@ class MossLiveAdapter(
 
         if (closed.get()) return
         val screenshotUrl = result.optString("screenshot_data_url")
+        val screenshotCaption = result.optString("screenshot_caption").ifBlank {
+            "这是刚截取的手机画面（已标注可点数字编号 #1..#N 与网格或 3 倍放大狙击格 Z1~Z36，红十字表示上次点击落点）。请仔细看清并精准执行下一步。"
+        }
         result.remove("screenshot_data_url")
+        result.remove("screenshot_caption")
 
         if (screenshotUrl.isNotBlank()) {
             val scrId = "scr-${UUID.randomUUID().toString().take(8)}"
@@ -439,7 +445,7 @@ class MossLiveAdapter(
                         .put("type", "message")
                         .put("role", "user")
                         .put("content", JSONArray()
-                            .put(JSONObject().put("type", "input_text").put("text", "这是刚截取的手机当前屏幕画面（已叠加 0.1~0.9 黄色坐标网格，横轴 rx、纵轴 ry）。请仔细看清界面并继续完成用户交代的任务。"))
+                            .put(JSONObject().put("type", "input_text").put("text", screenshotCaption))
                             .put(JSONObject().put("type", "input_image").put("image_url", screenshotUrl))
                         )
                 ),

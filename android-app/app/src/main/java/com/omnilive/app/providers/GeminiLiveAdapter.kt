@@ -155,6 +155,7 @@ class GeminiLiveAdapter(
                 .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
             val shot = res.optString("screenshot_data_url")
             res.remove("screenshot_data_url")
+            res.remove("screenshot_caption")
             if (shot.contains(",")) {
                 val rawB64 = shot.substringAfter(",")
                 ws?.send(JSONObject().put("realtimeInput", JSONObject().put(

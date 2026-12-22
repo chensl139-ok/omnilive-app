@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -12,14 +13,14 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
-import android.view.WindowManager
+import android.view.Surface
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,8 +29,9 @@ import kotlin.concurrent.thread
 
 /**
  * System-wide Android Screen Sharing Engine via MediaProjection:
+ * - Reads TRUE physical display rotation via DisplayManager (works even when MainActivity is portrait-locked!)
  * - Auto-rotates VirtualDisplay & MediaCodec between Portrait and Landscape (games / videos)
- * - Mode 1 (MOSS-Live): Hardware MediaCodec VP8/H.264 stream emitting raw frames (0x06) synced to 16kHz audio samples
+ * - Mode 1 (MOSS-Live): Hardware MediaCodec VP8/H.264 paced cleanly at target FPS (never floods 120fps!)
  * - Mode 2 (Gemini/Qwen/Fallback): VirtualDisplay -> ImageReader -> 1fps scaled JPEG bytes
  */
 class ScreenShareEngine(
@@ -40,15 +42,17 @@ class ScreenShareEngine(
     private val onStopped: () -> Unit,
     private val onStatsChanged: (modeLabel: String, fps: Int) -> Unit = { _, _ -> }
 ) {
+    private val appCtx = context.applicationContext
     private val projectionManager =
-        context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        appCtx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
     private val displayManager =
-        context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        appCtx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var codec: MediaCodec? = null
+    private var codecInputSurface: Surface? = null
     private var codecThread: Thread? = null
     private var imageReader: ImageReader? = null
     private var bgThread: HandlerThread? = null
@@ -58,6 +62,7 @@ class ScreenShareEngine(
     private val pipelineActive = AtomicBoolean(false)
     private val frameCounter = AtomicInteger(0)
 
+    @Volatile private var lastFramePushedMs = 0L
     @Volatile private var lastJpegMs = 0L
     @Volatile private var configuredCodec: String? = null
     @Volatile private var configuredMaxLongSide = 720
@@ -69,19 +74,31 @@ class ScreenShareEngine(
     @Volatile var liveFps: Int = 0
         private set
 
+    private val rotationPoller = object : Runnable {
+        override fun run() {
+            if (!active.get()) return
+            checkOrientationChange()
+            mainHandler.postDelayed(this, 1200L)
+        }
+    }
+
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY || !active.get()) return
-            val (w, h, _) = readRealScreenMetrics()
-            val isLand = w > h
-            if (isLand != currentLandscape) {
-                Log.i(TAG, "ScreenShare orientation changed -> ${if (isLand) "landscape" else "portrait"} (${w}x${h}), reconfiguring stream")
-                mainHandler.postDelayed({
-                    if (active.get()) reconfigurePipeline()
-                }, 220L)
-            }
+            checkOrientationChange()
+        }
+    }
+
+    private fun checkOrientationChange() {
+        val (w, h, _) = readRealScreenMetrics()
+        val isLand = w > h
+        if (isLand != currentLandscape) {
+            Log.i(TAG, "ScreenShare orientation changed -> ${if (isLand) "landscape" else "portrait"} (${w}x${h}), reconfiguring stream")
+            mainHandler.postDelayed({
+                if (active.get()) reconfigurePipeline()
+            }, 180L)
         }
     }
 
@@ -117,20 +134,34 @@ class ScreenShareEngine(
         }, mainHandler)
 
         displayManager.registerDisplayListener(displayListener, mainHandler)
+        mainHandler.postDelayed(rotationPoller, 1200L)
         return reconfigurePipeline()
     }
 
+    /**
+     * Reads true physical display orientation directly from DisplayManager's DEFAULT_DISPLAY,
+     * completely bypassing MainActivity's screenOrientation="portrait" lock!
+     */
     private fun readRealScreenMetrics(): Triple<Int, Int, Int> {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val density = context.resources.displayMetrics.densityDpi.coerceAtLeast(160)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val b = wm.maximumWindowMetrics.bounds
-            return Triple(b.width().coerceAtLeast(360), b.height().coerceAtLeast(360), density)
-        }
+        val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
         val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm.defaultDisplay.getRealMetrics(dm)
-        return Triple(dm.widthPixels.coerceAtLeast(360), dm.heightPixels.coerceAtLeast(360), dm.densityDpi)
+        if (display != null) {
+            @Suppress("DEPRECATION")
+            display.getRealMetrics(dm)
+            val rot = display.rotation
+            val isRotLandscape = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
+            val shortSide = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(360)
+            val longSide = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(360)
+            val w = if (isRotLandscape) longSide else shortSide
+            val h = if (isRotLandscape) shortSide else longSide
+            return Triple(w, h, dm.densityDpi.coerceAtLeast(160))
+        }
+        val resDm = appCtx.resources.displayMetrics
+        return Triple(
+            resDm.widthPixels.coerceAtLeast(360),
+            resDm.heightPixels.coerceAtLeast(360),
+            resDm.densityDpi.coerceAtLeast(160)
+        )
     }
 
     @Synchronized
@@ -183,19 +214,69 @@ class ScreenShareEngine(
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setFloat("max-fps-to-encoder", fps.toFloat())
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / fps.coerceAtLeast(1))
             }
             val mc = MediaCodec.createEncoderByType(mime)
             mc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val inputSurface = mc.createInputSurface()
             mc.start()
             codec = mc
+            codecInputSurface = inputSurface
             frameCounter.set(0)
+            lastFramePushedMs = 0L
+
+            // Pace VirtualDisplay frames cleanly at target FPS via ImageReader -> inputSurface.lockCanvas()
+            // Prevents 120Hz displays from flooding 120fps into the WebSocket & starving ping/tool messages!
+            val minIntervalMs = (1000L / fps.coerceAtLeast(1)).coerceAtLeast(80L)
+            bgThread = HandlerThread("OmniScreenPacer").apply { start() }
+            bgHandler = Handler(bgThread!!.looper)
+            val dstRect = Rect(0, 0, width, height)
+            val srcRect = Rect(0, 0, width, height)
+            var reusableBmp: Bitmap? = null
+
+            imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).apply {
+                setOnImageAvailableListener({ reader ->
+                    val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        if (!active.get() || !pipelineActive.get()) return@setOnImageAvailableListener
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastFramePushedMs < minIntervalMs) return@setOnImageAvailableListener
+                        lastFramePushedMs = now
+
+                        val plane = img.planes[0]
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val paddedWidth = width + (rowStride - pixelStride * width) / pixelStride
+                        val bmp = reusableBmp?.takeIf { it.width == paddedWidth && it.height == height && !it.isRecycled }
+                            ?: Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888).also {
+                                reusableBmp?.recycle()
+                                reusableBmp = it
+                            }
+                        plane.buffer.rewind()
+                        bmp.copyPixelsFromBuffer(plane.buffer)
+
+                        val surf = codecInputSurface ?: return@setOnImageAvailableListener
+                        if (!surf.isValid) return@setOnImageAvailableListener
+                        val canvas = runCatching { surf.lockCanvas(null) }.getOrNull() ?: return@setOnImageAvailableListener
+                        try {
+                            canvas.drawBitmap(bmp, srcRect, dstRect, null)
+                        } finally {
+                            runCatching { surf.unlockCanvasAndPost(canvas) }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "ScreenShare pacer frame error: ${e.message}")
+                    } finally {
+                        img.close()
+                    }
+                }, bgHandler)
+            }
 
             virtualDisplay = mp.createVirtualDisplay(
                 "OmniLiveScreen",
                 width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                inputSurface, null, null
+                imageReader!!.surface, null, bgHandler
             )
 
             codecThread = thread(name = "OmniScreenCodec") {
@@ -234,7 +315,7 @@ class ScreenShareEngine(
                                     } else {
                                         sentFirst = true
                                         val total = frameCounter.incrementAndGet()
-                                        if (total == 1 || total % 50 == 0) {
+                                        if (total == 1 || total % 40 == 0) {
                                             Log.i(TAG, "Screen video stream frame #$total key=$isKey bytes=${payload.size}")
                                         }
                                         onEncodedFrame(getCaptureSamples(), isKey, payload)
@@ -255,12 +336,12 @@ class ScreenShareEngine(
                         }
                     }
                 }
+                runCatching { reusableBmp?.recycle() }
             }
             true
         } catch (e: Exception) {
             Log.w(TAG, "ScreenShare MediaCodec failed: ${e.message}")
-            runCatching { codec?.release() }
-            codec = null
+            stopPipelineOnly()
             false
         }
     }
@@ -308,11 +389,12 @@ class ScreenShareEngine(
         pipelineActive.set(false)
         codecThread?.interrupt(); codecThread = null
         runCatching { virtualDisplay?.release() }; virtualDisplay = null
+        runCatching { imageReader?.close() }; imageReader = null
+        runCatching { codecInputSurface?.release() }; codecInputSurface = null
         runCatching {
             codec?.stop()
             codec?.release()
         }; codec = null
-        runCatching { imageReader?.close() }; imageReader = null
         runCatching { bgThread?.quitSafely() }; bgThread = null
         bgHandler = null
         liveFps = 0
@@ -320,6 +402,7 @@ class ScreenShareEngine(
 
     fun stop() {
         active.set(false)
+        mainHandler.removeCallbacks(rotationPoller)
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         stopPipelineOnly()
         runCatching { projection?.stop() }; projection = null
