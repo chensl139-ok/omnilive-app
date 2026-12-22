@@ -1,8 +1,8 @@
 package com.omnilive.app.model
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONObject
+import java.net.URI
 
 data class VoiceItem(val id: String, val name: String)
 
@@ -178,19 +178,20 @@ object ProviderCatalog {
     fun resolveMossEndpoints(rawUrl: String): Triple<String, String, String> {
         val trimmed = rawUrl.trim().ifEmpty { "https://platform.moss.cn/" }
         val normalized = if ("://" in trimmed) trimmed else "https://$trimmed"
-        val uri = runCatching { Uri.parse(normalized) }.getOrNull()
+        val uri = runCatching { URI(normalized) }.getOrNull()
         val host = uri?.host?.lowercase().orEmpty()
         if (host.isEmpty() || host in setOf("platform.moss.cn", "www.moss.cn", "moss.cn", "api.mosi.cn")) {
             return Triple("https://platform.moss.cn/", "https://api.mosi.cn", "wss://api.mosi.cn/v1/realtime")
         }
-        val scheme = uri?.scheme?.lowercase().orEmpty()
-        val authority = uri?.encodedAuthority.orEmpty()
+        val scheme = uri?.scheme?.lowercase().orEmpty().ifEmpty { "https" }
+        val portPart = uri?.port?.takeIf { it > 0 }?.let { ":$it" }.orEmpty()
+        val authority = "$host$portPart"
         if (scheme == "ws" || scheme == "wss") {
             val httpScheme = if (scheme == "wss") "https" else "http"
             return Triple(trimmed, "$httpScheme://$authority", trimmed.trimEnd('/'))
         }
         val wsScheme = if (scheme == "https") "wss" else "ws"
-        val path = uri?.encodedPath?.trimEnd('/').orEmpty().ifEmpty { "/v1/realtime" }
+        val path = uri?.rawPath?.trimEnd('/').orEmpty().ifEmpty { "/v1/realtime" }
         return Triple(trimmed, "$scheme://$authority", "$wsScheme://$authority$path")
     }
 }

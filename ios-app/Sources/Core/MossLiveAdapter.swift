@@ -19,7 +19,12 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     private var activeRunId = "run"
     private var activeTurnId = "turn"
     private var seenCallIds = Set<String>()
+    private var sessionEstablished = false
     private var attempt = 0
+    private var reconnectAttempt = 0
+    private var lastMicEnabled = true
+    private var lastVideoSource: String?
+    private var lastVideoEnabled = false
     private let isInterpret: Bool
 
     public init(settings: ProviderSettings, phoneControlEnabled: Bool, delegate: LiveAdapterDelegate) {
@@ -85,6 +90,9 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         if !closed {
+            if sessionEstablished && closeCode != .normalClosure && scheduleReconnect(reason: "连接异常中断 (code \(closeCode.rawValue))") {
+                return
+            }
             delegate?.onStatusChanged(state: "closed", detail: "连接已断开 (code \(closeCode.rawValue))")
         }
     }
@@ -95,7 +103,11 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
         let statusCode = httpResp?.statusCode ?? 0
         let trace = httpResp?.value(forHTTPHeaderField: "x-trace-id") ?? ""
 
-        if [429, 500, 502, 503, 504].contains(statusCode) && attempt < 2 {
+        let retryableHttp = [429, 500, 502, 503, 504].contains(statusCode)
+        if sessionEstablished && (statusCode == 0 || retryableHttp) {
+            if scheduleReconnect(reason: error.localizedDescription) { return }
+        }
+        if !sessionEstablished && retryableHttp && attempt < 2 {
             attempt += 1
             let delaySec: Double = (attempt == 1) ? 0.8 : 1.8
             delegate?.onDebugLog(dir: "sys", event: "ws.retry", summary: "HTTP \(statusCode)，\(delaySec)s 后自动重试")
@@ -117,6 +129,18 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
         }
         delegate?.onError(code: "connect_failed", message: msg)
         delegate?.onStatusChanged(state: "closed", detail: msg)
+    }
+
+    private func scheduleReconnect(reason: String) -> Bool {
+        guard !closed, reconnectAttempt < ReconnectPolicy.maxAttempts else { return false }
+        reconnectAttempt += 1
+        let delaySec = ReconnectPolicy.backoffSeconds(attempt: reconnectAttempt)
+        delegate?.onDebugLog(dir: "sys", event: "ws.reconnect", summary: "attempt=\(reconnectAttempt)/\(ReconnectPolicy.maxAttempts) wait=\(delaySec)s (\(reason))")
+        delegate?.onStatusChanged(state: "reconnecting", detail: "网络波动，正在自动重连 (\(reconnectAttempt)/\(ReconnectPolicy.maxAttempts))...")
+        DispatchQueue.global().asyncAfter(deadline: .now() + delaySec) { [weak self] in
+            self?.openSocket()
+        }
+        return true
     }
 
     private func receiveLoop() {
@@ -201,7 +225,13 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
                     maxLongSide: (stream["max_long_side"] as? Int) ?? 640
                 )
             }
-            sendJson(["action": "mic_state", "enabled": true])
+            let wasReconnect = sessionEstablished
+            sessionEstablished = true
+            reconnectAttempt = 0
+            sendJson(["action": "mic_state", "enabled": lastMicEnabled])
+            if wasReconnect, lastVideoEnabled, let src = lastVideoSource {
+                setVideoState(source: src, enabled: true)
+            }
             delegate?.onSessionReady(SessionReadyInfo(
                 providerId: providerId,
                 sessionId: sessionId,
@@ -209,7 +239,10 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
                 negotiatedVideo: negotiatedVideo,
                 requirePlaybackAck: true
             ))
-            delegate?.onStatusChanged(state: "ready", detail: "MOSS-Live 已连通 · 直接说话、共享屏幕或调用快捷指令")
+            delegate?.onStatusChanged(
+                state: "ready",
+                detail: wasReconnect ? "已自动重连恢复通话 · 继续对话" : "MOSS-Live 已连通 · 直接说话、共享屏幕或调用快捷指令"
+            )
 
         case "input.speech.started":
             delegate?.onStatusChanged(state: "listening", detail: "正在聆听...")
@@ -383,12 +416,15 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     }
 
     public func setMicState(_ enabled: Bool) {
+        lastMicEnabled = enabled
         sendJson(["action": "mic_state", "enabled": enabled])
     }
 
     public func setVideoState(source: String, enabled: Bool) {
         guard !isInterpret, negotiatedVideo != nil else { return }
         let src = (source == "screen") ? "screen" : "camera"
+        lastVideoSource = src
+        lastVideoEnabled = enabled
         sendJson(["action": "video.state", "source": src, "enabled": enabled])
         if enabled { sendJson(["action": "video.stream_focus", "source": src]) }
     }

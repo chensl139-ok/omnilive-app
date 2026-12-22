@@ -176,10 +176,14 @@ class OmniAccessibilityService : AccessibilityService() {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
     private var statusPillView: View? = null
+    private var statusDotView: View? = null
     private var statusTextView: TextView? = null
+    private var statusMicBtn: TextView? = null
     private var confirmOverlayView: View? = null
     private var tapIndicatorView: View? = null
     private var currentStopCallback: (() -> Unit)? = null
+    private var currentMicCallback: (() -> Boolean)? = null
+    private var currentInterruptCallback: (() -> Unit)? = null
     @Volatile private var lastScreenshotElapsedMs: Long = 0L
 
     override fun onServiceConnected() {
@@ -224,12 +228,54 @@ class OmniAccessibilityService : AccessibilityService() {
         val y = (ry.coerceIn(0.005f, 0.995f) * h)
         Log.i(TAG, "tapNormalized rx=$rx ry=$ry -> px=($x, $y) on ${w}x${h}")
         showTapIndicator(x, y)
-        return dispatchTap(x, y)
+        return dispatchTap(x, y, 75L)
     }
 
-    suspend fun dispatchTap(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
+    suspend fun longPressNormalized(rx: Float, ry: Float, durationMs: Long = 700L): Boolean {
+        val (w, h) = getScreenMetrics()
+        val x = (rx.coerceIn(0.005f, 0.995f) * w)
+        val y = (ry.coerceIn(0.005f, 0.995f) * h)
+        val dur = durationMs.coerceIn(400L, 2500L)
+        Log.i(TAG, "longPressNormalized rx=$rx ry=$ry dur=${dur}ms -> px=($x, $y) on ${w}x${h}")
+        showTapIndicator(x, y)
+        return dispatchTap(x, y, dur)
+    }
+
+    suspend fun dragNormalized(
+        fromRx: Float,
+        fromRy: Float,
+        toRx: Float,
+        toRy: Float,
+        durationMs: Long = 420L
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val (w, h) = getScreenMetrics()
+        val x1 = fromRx.coerceIn(0.01f, 0.99f) * w
+        val y1 = fromRy.coerceIn(0.01f, 0.99f) * h
+        val x2 = toRx.coerceIn(0.01f, 0.99f) * w
+        val y2 = toRy.coerceIn(0.01f, 0.99f) * h
+        val dur = durationMs.coerceIn(180L, 1800L)
+        Log.i(TAG, "dragNormalized ($fromRx,$fromRy)->($toRx,$toRy) dur=${dur}ms on ${w}x${h}")
+        showTapIndicator(x1, y1)
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, dur)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (cont.isActive) cont.resume(true)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }, null)
+        if (!ok && cont.isActive) cont.resume(false)
+    }
+
+    suspend fun dispatchTap(x: Float, y: Float, durationMs: Long = 75L): Boolean = suspendCancellableCoroutine { cont ->
         val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 75)
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val ok = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -929,7 +975,7 @@ class OmniAccessibilityService : AccessibilityService() {
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                if (r >= 205 && g <= 75 && b <= 75 && (r - g) >= 130 && (r - b) >= 125) {
+                if (r >= 195 && g <= 95 && b <= 95 && (r - g) >= 100 && (r - b) >= 100) {
                     var head = 0
                     var tail = 0
                     queue[tail++] = idx
@@ -952,7 +998,7 @@ class OmniAccessibilityService : AccessibilityService() {
                                 val nr = (nc shr 16) and 0xFF
                                 val ng = (nc shr 8) and 0xFF
                                 val nb = nc and 0xFF
-                                if (nr >= 185 && ng <= 88 && nb <= 88 && (nr - ng) >= 105) {
+                                if (nr >= 180 && ng <= 102 && nb <= 102 && (nr - ng) >= 90) {
                                     visited[n] = true
                                     if (tail < queue.size) queue[tail++] = n
                                 }
@@ -961,8 +1007,8 @@ class OmniAccessibilityService : AccessibilityService() {
                     }
                     val bw = maxX - minX + 1
                     val bh = maxY - minY + 1
-                    // Compact notification badge dot (not a huge red banner!)
-                    if (count in 9..220 && bw in 3..22 && bh in 3..22 && maxOf(bw, bh) <= minOf(bw, bh) * 2.2f) {
+                    // Compact notification badge dot (incl. small top-bar mail/event badges!)
+                    if (count in 5..240 && bw in 2..24 && bh in 2..24 && maxOf(bw, bh) <= minOf(bw, bh) * 2.4f) {
                         val dotRx = (minX + maxX) * 0.5f / sw
                         val dotRy = (minY + maxY) * 0.5f / sh
                         // Ignore top-right Android privacy green/red indicator dot
@@ -1275,12 +1321,27 @@ class OmniAccessibilityService : AccessibilityService() {
 
     // ---- System-level TYPE_ACCESSIBILITY_OVERLAY UI (works over full-screen apps & games) ----
 
-    fun showStatusPill(message: String, onEmergencyStop: () -> Unit) {
+    fun showStatusPill(
+        message: String,
+        micMuted: Boolean = false,
+        statusDotColor: Int = Color.parseColor("#10B981"),
+        onToggleMic: (() -> Boolean)? = null,
+        onInterrupt: (() -> Unit)? = null,
+        onEmergencyStop: () -> Unit
+    ) {
         currentStopCallback = onEmergencyStop
+        if (onToggleMic != null) currentMicCallback = onToggleMic
+        if (onInterrupt != null) currentInterruptCallback = onInterrupt
         mainHandler.post {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
             if (statusPillView != null) {
                 statusTextView?.text = message
+                statusDotView?.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(statusDotColor)
+                }
+                statusMicBtn?.text = if (micMuted) "已静音" else "静音"
+                statusMicBtn?.setTextColor(if (micMuted) Color.parseColor("#FDA4AF") else Color.parseColor("#E2E8F0"))
                 statusPillView?.visibility = View.VISIBLE
                 return@post
             }
@@ -1288,65 +1349,69 @@ class OmniAccessibilityService : AccessibilityService() {
                 val container = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(22, 11, 14, 11)
+                    setPadding(18, 10, 12, 10)
                     background = GradientDrawable().apply {
-                        setColor(Color.argb(230, 11, 17, 32))
+                        setColor(Color.argb(235, 11, 17, 32))
                         cornerRadius = 999f
-                        setStroke(2, Color.argb(190, 56, 189, 248))
+                        setStroke(2, Color.argb(195, 56, 189, 248))
+                    }
+                }
+                val dot = View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(16, 16).apply { marginEnd = 10 }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(statusDotColor)
                     }
                 }
                 val tv = TextView(this).apply {
                     text = message
-                    textSize = 12f
+                    textSize = 11.5f
                     setTextColor(Color.WHITE)
-                    maxWidth = 480
+                    maxWidth = 360
                     maxLines = 1
                 }
-                val btnReturn = TextView(this).apply {
-                    text = "回App"
-                    textSize = 11f
-                    setTextColor(Color.parseColor("#BAE6FD"))
-                    setPadding(14, 6, 14, 6)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#1E293B"))
-                        cornerRadius = 999f
-                    }
-                    val lp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    lp.marginStart = 12
-                    layoutParams = lp
-                    setOnClickListener {
-                        runCatching {
-                            val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            if (launch != null) startActivity(launch)
+                fun mkPillBtn(label: String, bgHex: String, fgHex: String, marginStartPx: Int = 8, onClick: () -> Unit): TextView {
+                    return TextView(this).apply {
+                        text = label
+                        textSize = 10.5f
+                        setTextColor(Color.parseColor(fgHex))
+                        setPadding(12, 5, 12, 5)
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor(bgHex))
+                            cornerRadius = 999f
                         }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { marginStart = marginStartPx }
+                        setOnClickListener { onClick() }
                     }
                 }
-                val btnStop = TextView(this).apply {
-                    text = "急停"
-                    textSize = 11f
-                    setTextColor(Color.WHITE)
-                    setPadding(16, 6, 16, 6)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#E11D48"))
-                        cornerRadius = 999f
-                    }
-                    val lp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    lp.marginStart = 8
-                    layoutParams = lp
-                    setOnClickListener {
-                        currentStopCallback?.invoke()
-                        hideStatusPill()
+                val btnMic = mkPillBtn(if (micMuted) "已静音" else "静音", "#1E293B", if (micMuted) "#FDA4AF" else "#E2E8F0", 10) {
+                    val nowMuted = currentMicCallback?.invoke() ?: false
+                    statusMicBtn?.text = if (nowMuted) "已静音" else "静音"
+                    statusMicBtn?.setTextColor(if (nowMuted) Color.parseColor("#FDA4AF") else Color.parseColor("#E2E8F0"))
+                }
+                val btnInterrupt = mkPillBtn("打断", "#312E81", "#C7D2FE", 6) {
+                    currentInterruptCallback?.invoke()
+                    statusTextView?.text = "已打断 · 继续聆听"
+                }
+                val btnReturn = mkPillBtn("回App", "#1E293B", "#BAE6FD", 6) {
+                    runCatching {
+                        val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        if (launch != null) startActivity(launch)
                     }
                 }
+                val btnStop = mkPillBtn("急停", "#E11D48", "#FFFFFF", 6) {
+                    currentStopCallback?.invoke()
+                    hideStatusPill()
+                }
+                container.addView(dot)
                 container.addView(tv)
+                container.addView(btnMic)
+                container.addView(btnInterrupt)
                 container.addView(btnReturn)
                 container.addView(btnStop)
 
@@ -1385,8 +1450,27 @@ class OmniAccessibilityService : AccessibilityService() {
                 }
                 wm.addView(container, params)
                 statusPillView = container
+                statusDotView = dot
                 statusTextView = tv
+                statusMicBtn = btnMic
             }.onFailure { Log.w(TAG, "showStatusPill error: ${it.message}") }
+        }
+    }
+
+    fun updateStatusPillState(message: String? = null, micMuted: Boolean? = null, statusDotColor: Int? = null) {
+        mainHandler.post {
+            if (statusPillView == null) return@post
+            if (message != null) statusTextView?.text = message
+            if (micMuted != null) {
+                statusMicBtn?.text = if (micMuted) "已静音" else "静音"
+                statusMicBtn?.setTextColor(if (micMuted) Color.parseColor("#FDA4AF") else Color.parseColor("#E2E8F0"))
+            }
+            if (statusDotColor != null) {
+                statusDotView?.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(statusDotColor)
+                }
+            }
         }
     }
 
@@ -1398,7 +1482,9 @@ class OmniAccessibilityService : AccessibilityService() {
         mainHandler.post {
             val view = statusPillView ?: return@post
             statusPillView = null
+            statusDotView = null
             statusTextView = null
+            statusMicBtn = null
             runCatching {
                 val wm = getSystemService(WINDOW_SERVICE) as WindowManager
                 wm.removeViewImmediate(view)

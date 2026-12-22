@@ -91,14 +91,18 @@ class ScreenShareEngine(
         }
     }
 
+    private val pendingReconfigure = Runnable {
+        if (active.get()) reconfigurePipeline()
+    }
+
     private fun checkOrientationChange() {
         val (w, h, _) = readRealScreenMetrics()
         val isLand = w > h
         if (isLand != currentLandscape) {
-            Log.i(TAG, "ScreenShare orientation changed -> ${if (isLand) "landscape" else "portrait"} (${w}x${h}), reconfiguring stream")
-            mainHandler.postDelayed({
-                if (active.get()) reconfigurePipeline()
-            }, 180L)
+            currentLandscape = isLand
+            Log.i(TAG, "ScreenShare orientation changed -> ${if (isLand) "landscape" else "portrait"} (${w}x${h}), resizing VirtualDisplay")
+            mainHandler.removeCallbacks(pendingReconfigure)
+            mainHandler.postDelayed(pendingReconfigure, 220L)
         }
     }
 
@@ -193,10 +197,38 @@ class ScreenShareEngine(
             }
         }
 
-        startJpegStream(mp, width, height, density)
-        currentModeLabel = "全屏共享 · JPEG 1fps"
-        onStatsChanged(currentModeLabel, 1)
+        if (startJpegStream(mp, width, height, density)) {
+            currentModeLabel = "全屏共享 · JPEG 1fps"
+            onStatsChanged(currentModeLabel, 1)
+        }
         return currentModeLabel
+    }
+
+    /**
+     * Android 14/15/16 strictly forbids calling MediaProjection#createVirtualDisplay more than once
+     * per projection token. Reuse the single VirtualDisplay via resize() + surface swap on rotation!
+     */
+    private fun attachOrCreateVirtualDisplay(
+        mp: MediaProjection,
+        name: String,
+        width: Int,
+        height: Int,
+        density: Int,
+        surface: Surface,
+        handler: Handler?
+    ) {
+        val existing = virtualDisplay
+        if (existing != null) {
+            existing.resize(width, height, density)
+            existing.surface = surface
+        } else {
+            virtualDisplay = mp.createVirtualDisplay(
+                name,
+                width, height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                surface, null, handler
+            )
+        }
     }
 
     private fun startMediaCodecStream(
@@ -215,7 +247,8 @@ class ScreenShareEngine(
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 setFloat("max-fps-to-encoder", fps.toFloat())
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / fps.coerceAtLeast(1))
+                // Gentle 1s repeat heartbeat when screen is static; avoids doubling active 8fps frames!
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L)
             }
             val mc = MediaCodec.createEncoderByType(mime)
             mc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -228,7 +261,7 @@ class ScreenShareEngine(
 
             // Pace VirtualDisplay frames cleanly at target FPS via ImageReader -> inputSurface.lockCanvas()
             // Prevents 120Hz displays from flooding 120fps into the WebSocket & starving ping/tool messages!
-            val minIntervalMs = (1000L / fps.coerceAtLeast(1)).coerceAtLeast(80L)
+            val minIntervalMs = (1000L / fps.coerceAtLeast(1)).coerceAtLeast(115L)
             bgThread = HandlerThread("OmniScreenPacer").apply { start() }
             bgHandler = Handler(bgThread!!.looper)
             val dstRect = Rect(0, 0, width, height)
@@ -272,11 +305,8 @@ class ScreenShareEngine(
                 }, bgHandler)
             }
 
-            virtualDisplay = mp.createVirtualDisplay(
-                "OmniLiveScreen",
-                width, height, density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader!!.surface, null, bgHandler
+            attachOrCreateVirtualDisplay(
+                mp, "OmniLiveScreen", width, height, density, imageReader!!.surface, bgHandler
             )
 
             codecThread = thread(name = "OmniScreenCodec") {
@@ -346,49 +376,54 @@ class ScreenShareEngine(
         }
     }
 
-    private fun startJpegStream(mp: MediaProjection, width: Int, height: Int, density: Int) {
-        bgThread = HandlerThread("OmniScreenJpeg").apply { start() }
-        bgHandler = Handler(bgThread!!.looper)
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).apply {
-            setOnImageAvailableListener({ reader ->
-                val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-                try {
-                    val now = System.currentTimeMillis()
-                    if (now - lastJpegMs < 950) return@setOnImageAvailableListener
-                    lastJpegMs = now
-                    val plane = img.planes[0]
-                    val pixelStride = plane.pixelStride
-                    val rowStride = plane.rowStride
-                    val rowPadding = rowStride - pixelStride * width
-                    val bmp = Bitmap.createBitmap(
-                        width + rowPadding / pixelStride,
-                        height,
-                        Bitmap.Config.ARGB_8888
-                    )
-                    bmp.copyPixelsFromBuffer(plane.buffer)
-                    val cropped = Bitmap.createBitmap(bmp, 0, 0, width, height)
-                    bmp.recycle()
-                    val out = ByteArrayOutputStream()
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 72, out)
-                    cropped.recycle()
-                    onJpegFrame(out.toByteArray())
-                } finally {
-                    img.close()
-                }
-            }, bgHandler)
+    private fun startJpegStream(mp: MediaProjection, width: Int, height: Int, density: Int): Boolean {
+        return try {
+            bgThread = HandlerThread("OmniScreenJpeg").apply { start() }
+            bgHandler = Handler(bgThread!!.looper)
+            imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).apply {
+                setOnImageAvailableListener({ reader ->
+                    val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        val now = System.currentTimeMillis()
+                        if (now - lastJpegMs < 950) return@setOnImageAvailableListener
+                        lastJpegMs = now
+                        val plane = img.planes[0]
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val rowPadding = rowStride - pixelStride * width
+                        val bmp = Bitmap.createBitmap(
+                            width + rowPadding / pixelStride,
+                            height,
+                            Bitmap.Config.ARGB_8888
+                        )
+                        bmp.copyPixelsFromBuffer(plane.buffer)
+                        val cropped = Bitmap.createBitmap(bmp, 0, 0, width, height)
+                        bmp.recycle()
+                        val out = ByteArrayOutputStream()
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 72, out)
+                        cropped.recycle()
+                        onJpegFrame(out.toByteArray())
+                    } finally {
+                        img.close()
+                    }
+                }, bgHandler)
+            }
+            attachOrCreateVirtualDisplay(
+                mp, "OmniLiveScreenJpeg", width, height, density, imageReader!!.surface, bgHandler
+            )
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "ScreenShare JPEG fallback failed: ${e.message}")
+            stopPipelineOnly()
+            false
         }
-        virtualDisplay = mp.createVirtualDisplay(
-            "OmniLiveScreenJpeg",
-            width, height, density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface, null, bgHandler
-        )
     }
 
     private fun stopPipelineOnly() {
         pipelineActive.set(false)
         codecThread?.interrupt(); codecThread = null
-        runCatching { virtualDisplay?.release() }; virtualDisplay = null
+        // Detach surface WITHOUT releasing VirtualDisplay so Android 14/15/16 allows resize() on rotation!
+        runCatching { virtualDisplay?.surface = null }
         runCatching { imageReader?.close() }; imageReader = null
         runCatching { codecInputSurface?.release() }; codecInputSurface = null
         runCatching {
@@ -403,8 +438,10 @@ class ScreenShareEngine(
     fun stop() {
         active.set(false)
         mainHandler.removeCallbacks(rotationPoller)
+        mainHandler.removeCallbacks(pendingReconfigure)
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         stopPipelineOnly()
+        runCatching { virtualDisplay?.release() }; virtualDisplay = null
         runCatching { projection?.stop() }; projection = null
     }
 

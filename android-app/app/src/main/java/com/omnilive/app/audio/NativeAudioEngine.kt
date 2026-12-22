@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -98,6 +99,21 @@ class NativeAudioEngine(
 
     private var deviceCallback: AudioDeviceCallback? = null
     private var scoReceiver: BroadcastReceiver? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (!running.get()) return@OnAudioFocusChangeListener
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                // Incoming phone call or another VoIP app took focus -> pause playback safely
+                stopPlayback(null, null, "audio_focus_lost", emitAck = false)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                applyAudioRoute()
+                applyPreferredDevicesToStreams()
+            }
+        }
+    }
 
     fun getCaptureSamples(): Long = captureSamples.get()
 
@@ -152,6 +168,7 @@ class NativeAudioEngine(
 
         runCatching {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            requestAudioFocus()
         }
 
         registerAudioDeviceCallbacks()
@@ -568,6 +585,7 @@ class NativeAudioEngine(
         }
 
         runCatching {
+            abandonAudioFocus()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
             } else {
@@ -584,5 +602,23 @@ class NativeAudioEngine(
         outputLevel = 0f
         isSpeaking = false
         isUsingBluetooth = false
+    }
+
+    private fun requestAudioFocus() {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+            .build()
+        audioFocusRequest = req
+        audioManager.requestAudioFocus(req)
+    }
+
+    private fun abandonAudioFocus() {
+        audioFocusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
+        audioFocusRequest = null
     }
 }

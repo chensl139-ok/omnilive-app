@@ -7,19 +7,27 @@ import UIKit
 
 public struct TranscriptItem: Identifiable, Equatable {
     public let id: String
-    public let role: String // "user" | "assistant"
+    public let role: String // "user" | "assistant" | "action"
     public var text: String
     public var isFinal: Bool
     public let timeLabel: String
+    public var status: String
+    public var detail: String
 
-    public init(id: String, role: String, text: String, isFinal: Bool) {
+    public init(id: String, role: String, text: String, isFinal: Bool, timeLabel: String? = nil, status: String = "done", detail: String = "") {
         self.id = id
         self.role = role
         self.text = text
         self.isFinal = isFinal
-        let df = DateFormatter()
-        df.dateFormat = "HH:mm"
-        self.timeLabel = df.string(from: Date())
+        if let tl = timeLabel {
+            self.timeLabel = tl
+        } else {
+            let df = DateFormatter()
+            df.dateFormat = "HH:mm"
+            self.timeLabel = df.string(from: Date())
+        }
+        self.status = status
+        self.detail = detail
     }
 }
 
@@ -35,8 +43,11 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     @Published public var toastText: String = ""
     @Published public var mossVoices: [VoiceItem] = ProviderCatalog.byId("moss_live").defaultVoices
     @Published public var showTextComposer: Bool = false
+    @Published public var showingTranscriptStage: Bool = false
 
     public let configStore = AppConfigStore()
+    public let historyStore = SessionHistoryStore()
+    public let presetStore = QuickPresetStore()
     public let audioEngine = NativeAudioEngine()
     public let cameraEngine = CameraEngine()
     public let screenBroadcast = ScreenBroadcastManager()
@@ -46,12 +57,18 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     private var negotiatedVideo: NegotiatedVideo?
     private var requirePlaybackAck = false
     private var callTimer: Timer?
-    private var pendingLaunchAction: String? // "camera" | "screen"
+    private var currentSessionId: String = ""
+    private var callStartedAtMs: Int64 = 0
+    private var lastAudioUsageSec: Double = 0
+    private var lastVideoUsageSec: Double = 0
+    private var pendingPreset: QuickPreset?
     private var cancellables = Set<AnyCancellable>()
 
     public init() {
         audioEngine.delegate = self
         configStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        historyStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        presetStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         audioEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         cameraEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         screenBroadcast.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
@@ -142,19 +159,106 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         if !silent { showToast("已同步 \(fetched.count) 个 MOSS 音色") }
     }
 
-    public func startCall(launchAction: String? = nil) {
+    public func runPreset(_ preset: QuickPreset, onOpenPhoneSheet: () -> Void) {
+        switch preset.actionType {
+        case "phone_sheet":
+            onOpenPhoneSheet()
+        case "camera":
+            if callState == "live" { toggleCamera() } else { startCall(preset: preset) }
+        case "screen":
+            if callState == "live" {
+                showToast("点击下方「共享屏幕」图标开始")
+            } else {
+                startCall(preset: preset)
+            }
+        default:
+            if callState == "live" {
+                if !preset.promptText.isEmpty {
+                    sendText(preset.promptText)
+                    showToast("已派发：\(preset.title)")
+                }
+            } else {
+                startCall(preset: preset)
+            }
+        }
+    }
+
+    public func replaySession(_ session: SavedSession) {
+        guard callState == "idle" else {
+            showToast("请先挂断当前通话再回看历史记录")
+            return
+        }
+        transcripts = session.messages.map {
+            TranscriptItem(id: $0.id, role: $0.role, text: $0.text, isFinal: true, timeLabel: $0.tsText, status: $0.status, detail: $0.detail)
+        }
+        showingTranscriptStage = true
+        bannerText = "历史会话 · \(session.providerName) · \(session.messages.count) 条记录"
+    }
+
+    public func returnToLaunchpad() {
+        showingTranscriptStage = false
+        bannerText = ""
+    }
+
+    public func copyCurrentTranscriptMarkdown() {
+        let saved = transcripts.map {
+            SavedMessage(id: $0.id, role: $0.role, text: $0.text, tsText: $0.timeLabel, status: $0.status, detail: $0.detail)
+        }
+        guard !saved.isEmpty else { return }
+        let sess = SavedSession(
+            id: "export",
+            providerId: activeSpec.id,
+            providerName: activeSpec.name,
+            model: activeSettings.model,
+            startedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
+            durationSec: callDurationSec,
+            audioUsageSec: lastAudioUsageSec,
+            videoUsageSec: lastVideoUsageSec,
+            messages: saved
+        )
+        UIPasteboard.general.string = SessionHistoryStore.exportAsMarkdown(sess)
+        showToast("已复制对话 Markdown")
+    }
+
+    public func switchVoiceLive(_ voice: VoiceItem) {
+        var cfg = activeSettings
+        cfg.voiceId = voice.id
+        configStore.saveSettings(cfg)
+        if callState == "live" && cfg.providerId == "moss_live" {
+            activeAdapter?.changeVoice(voice.id)
+        }
+        showToast("已切换音色：\(voice.name)")
+    }
+
+    public func sendGalleryImageData(_ rawData: Data, prompt: String = "") {
+        guard callState == "live", let image = UIImage(data: rawData) else { return }
+        let longest = max(image.size.width, image.size.height)
+        let scale = min(1.0, 1024.0 / max(1.0, longest))
+        let targetSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: targetSize)) }
+        guard let jpeg = resized.jpegData(compressionQuality: 0.80) else { return }
+        let dataUrl = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+        let textPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "请帮我分析这张图片里的内容，简短清晰地回答我。"
+            : prompt
+        activeAdapter?.sendImageSnapshot(dataUrl: dataUrl, prompt: textPrompt)
+        showToast("已发送相册图片给 AI")
+    }
+
+    public func startCall(preset: QuickPreset? = nil) {
         let cfg = activeSettings
         guard cfg.isConfigured else {
             showToast("请先点击右上角「⚙️」填写 \(activeSpec.name) 的 API Key")
             return
         }
-        pendingLaunchAction = launchAction
+        pendingPreset = preset
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
             Task { @MainActor in
                 guard let self = self else { return }
                 if !granted {
-                    self.pendingLaunchAction = nil
+                    self.pendingPreset = nil
                     self.showToast("请在系统设置中允许 OmniLive 使用麦克风")
                     return
                 }
@@ -178,6 +282,11 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         statusText = "正在连接 \(activeSpec.name)..."
         bannerText = ""
         transcripts.removeAll()
+        showingTranscriptStage = false
+        currentSessionId = String(UUID().uuidString.prefix(12))
+        callStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        lastAudioUsageSec = 0
+        lastVideoUsageSec = 0
         audioEngine.isMuted = false
         negotiatedVideo = nil
         requirePlaybackAck = false
@@ -191,13 +300,33 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         adapter.connect()
     }
 
+    private func persistCurrentSession() {
+        guard !transcripts.isEmpty, !currentSessionId.isEmpty else { return }
+        let savedMsgs = transcripts.map {
+            SavedMessage(id: $0.id, role: $0.role, text: $0.text, tsText: $0.timeLabel, status: $0.status, detail: $0.detail)
+        }
+        let session = SavedSession(
+            id: currentSessionId,
+            providerId: activeSpec.id,
+            providerName: activeSpec.name,
+            model: activeSettings.model,
+            startedAtMs: callStartedAtMs > 0 ? callStartedAtMs : Int64(Date().timeIntervalSince1970 * 1000),
+            durationSec: max(1, callDurationSec),
+            audioUsageSec: lastAudioUsageSec,
+            videoUsageSec: lastVideoUsageSec,
+            messages: savedMsgs
+        )
+        historyStore.saveOrUpdate(session)
+    }
+
     public func hangUp() {
         guard callState != "idle" else { return }
+        persistCurrentSession()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         callState = "closing"
         orbState = "closing"
         statusText = "正在挂断并获取用量回执..."
-        pendingLaunchAction = nil
+        pendingPreset = nil
         stopMedia()
         let ad = activeAdapter
         activeAdapter = nil
@@ -221,12 +350,14 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     }
 
     private func finishCallLocally(_ detail: String) {
+        persistCurrentSession()
         callState = "idle"
         orbState = "idle"
         callDurationSec = 0
         showTextComposer = false
-        pendingLaunchAction = nil
+        pendingPreset = nil
         stopMedia()
+        showingTranscriptStage = !transcripts.isEmpty
         statusText = detail.isEmpty ? "准备就绪 · 轻点声纹球或下方绿色通话键" : detail
     }
 
@@ -307,29 +438,38 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     // MARK: - LiveAdapterDelegate
     public nonisolated func onSessionReady(_ info: SessionReadyInfo) {
         Task { @MainActor in
+            let wasAlreadyLive = (self.callState == "live")
             self.negotiatedVideo = info.negotiatedVideo
             self.requirePlaybackAck = info.requirePlaybackAck
             do {
-                try self.audioEngine.start(outputSampleRate: info.outputSampleRate)
-                let useH264Screen = (info.negotiatedVideo?.mode == "stream" && (info.negotiatedVideo?.codec?.lowercased() == "h264" || info.negotiatedVideo?.codec?.lowercased() == "avc"))
-                self.screenBroadcast.startListening(
-                    enableH264Stream: useH264Screen,
-                    maxLongSide: info.negotiatedVideo?.maxLongSide ?? 640,
-                    bitrateKbps: info.negotiatedVideo?.bitrateKbps ?? 600
-                )
+                if !wasAlreadyLive {
+                    try self.audioEngine.start(outputSampleRate: info.outputSampleRate)
+                    let useH264Screen = (info.negotiatedVideo?.mode == "stream" && (info.negotiatedVideo?.codec?.lowercased() == "h264" || info.negotiatedVideo?.codec?.lowercased() == "avc"))
+                    self.screenBroadcast.startListening(
+                        enableH264Stream: useH264Screen,
+                        maxLongSide: info.negotiatedVideo?.maxLongSide ?? 640,
+                        bitrateKbps: info.negotiatedVideo?.bitrateKbps ?? 600
+                    )
+                    self.callDurationSec = 0
+                    self.callTimer?.invalidate()
+                    self.callTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                        Task { @MainActor in self?.callDurationSec += 1 }
+                    }
+                }
                 self.callState = "live"
                 self.orbState = "ready"
-                self.callDurationSec = 0
-                self.callTimer?.invalidate()
-                self.callTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-                    Task { @MainActor in self?.callDurationSec += 1 }
-                }
-                let action = self.pendingLaunchAction
-                self.pendingLaunchAction = nil
-                if action == "camera" {
-                    self.toggleCamera()
-                } else if action == "screen" {
-                    self.showToast("已接通！点击下方「共享屏幕」即可开始实时全屏视觉理解")
+                if let preset = self.pendingPreset {
+                    self.pendingPreset = nil
+                    switch preset.actionType {
+                    case "camera": self.toggleCamera()
+                    case "screen": self.showToast("已接通！点击下方「共享屏幕」即可开始实时全屏视觉理解")
+                    case "prompt":
+                        if !preset.promptText.isEmpty {
+                            try? await Task.sleep(nanoseconds: 450_000_000)
+                            if self.callState == "live" { self.sendText(preset.promptText) }
+                        }
+                    default: break
+                    }
                 }
             } catch {
                 self.showToast("音频初始化失败: \(error.localizedDescription)")
@@ -340,9 +480,11 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
 
     public nonisolated func onStatusChanged(state: String, detail: String) {
         Task { @MainActor in
-            self.orbState = state
+            self.orbState = (state == "reconnecting") ? "connecting" : state
             self.statusText = detail
-            if state == "closed" && self.callState != "idle" {
+            if state == "reconnecting" {
+                self.bannerText = "🔄 \(detail)"
+            } else if state == "closed" && self.callState != "idle" {
                 self.finishCallLocally(detail)
             }
         }
@@ -351,6 +493,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     public nonisolated func onTranscript(role: String, text: String, mode: String, final: Bool, key: String) {
         Task { @MainActor in
             if text.isEmpty && !final { return }
+            self.showingTranscriptStage = true
             if let idx = self.transcripts.firstIndex(where: { $0.id == key }) {
                 if mode == "delta" {
                     self.transcripts[idx].text += text
@@ -360,7 +503,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
                 self.transcripts[idx].isFinal = final
             } else {
                 self.transcripts.append(TranscriptItem(id: key, role: role, text: text, isFinal: final))
-                if self.transcripts.count > 80 { self.transcripts.removeFirst() }
+                if self.transcripts.count > 120 { self.transcripts.removeFirst() }
             }
         }
     }
@@ -385,9 +528,12 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
 
     public nonisolated func onUsageReceipt(audioMs: Int64, videoMs: Int64, searchCount: Int) {
         Task { @MainActor in
-            let a = String(format: "%.1f", Double(audioMs) / 1000.0)
-            let v = String(format: "%.1f", Double(videoMs) / 1000.0)
-            self.bannerText = "本次用量回执 · 语音 \(a)s · 视频 \(v)s"
+            self.lastAudioUsageSec = Double(audioMs) / 1000.0
+            self.lastVideoUsageSec = Double(videoMs) / 1000.0
+            self.persistCurrentSession()
+            let a = String(format: "%.1f", self.lastAudioUsageSec)
+            let v = String(format: "%.1f", self.lastVideoUsageSec)
+            self.bannerText = "本次用量回执 · 语音 \(a)s · 视频 \(v)s（已归档至历史）"
         }
     }
 
@@ -397,7 +543,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         let line = "[\(df.string(from: Date()))] \(dir.uppercased()) \(event): \(summary.prefix(160))"
         Task { @MainActor in
             self.debugLogs.append(line)
-            if self.debugLogs.count > 180 { self.debugLogs.removeFirst() }
+            if self.debugLogs.count > 200 { self.debugLogs.removeFirst() }
         }
     }
 
@@ -407,11 +553,24 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     }
 
     public nonisolated func executePhoneTool(name: String, args: [String: Any]) async -> [String: Any] {
+        let actionId = "act:\(UUID().uuidString.prefix(8))"
         await MainActor.run {
             self.onDebugLog(dir: "sys", event: "phone.\(name)", summary: "executing")
+            self.showingTranscriptStage = true
+            self.transcripts.append(TranscriptItem(id: actionId, role: "action", text: "执行工具：\(name)", isFinal: false, status: "running"))
         }
         let route = await MainActor.run { self.audioEngine.routeLabel }
-        return await phoneController.executeTool(name: name, args: args, audioRouteLabel: route)
+        let res = await phoneController.executeTool(name: name, args: args, audioRouteLabel: route)
+        let ok = (res["ok"] as? Bool) ?? false
+        let msg = (res["message"] as? String) ?? ""
+        await MainActor.run {
+            if let idx = self.transcripts.firstIndex(where: { $0.id == actionId }) {
+                self.transcripts[idx].status = ok ? "done" : "error"
+                self.transcripts[idx].detail = msg
+                self.transcripts[idx].isFinal = true
+            }
+        }
+        return res
     }
 
     // MARK: - NativeAudioDelegate

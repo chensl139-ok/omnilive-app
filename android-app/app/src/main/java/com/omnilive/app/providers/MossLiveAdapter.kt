@@ -36,13 +36,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MossLiveAdapter(
     private val settings: ProviderSettings,
     private val phoneControlEnabled: Boolean,
-    private val listener: LiveAdapterListener
+    private val listener: LiveAdapterListener,
+    httpClient: OkHttpClient? = null
 ) : LiveProviderAdapter {
 
     override val providerId: String = "moss_live"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = OkHttpClient.Builder()
+    private val client = httpClient ?: OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
@@ -62,7 +63,12 @@ class MossLiveAdapter(
     private val callCreatedWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     @Volatile private var closeWaiter: CompletableDeferred<Boolean>? = null
     @Volatile private var mediaInitialized = false
+    @Volatile private var sessionEstablished = false
     @Volatile private var attempt = 0
+    @Volatile private var reconnectAttempt = 0
+    @Volatile private var lastMicEnabled = true
+    @Volatile private var lastVideoSource: String? = null
+    @Volatile private var lastVideoEnabled = false
 
     private fun buildWsUrl(): String {
         val rawModel = settings.model.ifBlank { "moss-live-1.1" }
@@ -117,11 +123,16 @@ class MossLiveAdapter(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 listener.onDebugLog("sys", "ws.closing", "code=$code reason=$reason")
+                // Acknowledge close frame promptly so OkHttp fires onClosed() without stalling
+                runCatching { webSocket.close(code, reason) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 closeWaiter?.complete(true)
                 if (!closed.get()) {
+                    if (sessionEstablished && code != 1000 && scheduleReconnect("连接异常中断 (code $code)")) {
+                        return
+                    }
                     listener.onStatusChanged("closed", "连接已断开 (code $code)")
                 }
             }
@@ -134,8 +145,12 @@ class MossLiveAdapter(
                     JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
                 }.getOrDefault(body).ifBlank { t.message ?: "连接失败" }
 
-                val retryable = code in setOf(429, 500, 502, 503, 504)
-                if (retryable && attempt < 2 && !closed.get()) {
+                val retryableHttp = code in setOf(429, 500, 502, 503, 504)
+                val nonAuthNetworkDrop = (code == null || retryableHttp)
+                if (sessionEstablished && nonAuthNetworkDrop && !closed.get()) {
+                    if (scheduleReconnect(upstreamMsg)) return
+                }
+                if (!sessionEstablished && retryableHttp && attempt < 2 && !closed.get()) {
                     attempt++
                     val waitMs = if (attempt == 1) 800L else 1800L
                     listener.onDebugLog("sys", "ws.retry", "HTTP $code ($upstreamMsg)，${waitMs}ms 后自动重试")
@@ -162,6 +177,19 @@ class MossLiveAdapter(
                 }
             }
         })
+    }
+
+    private fun scheduleReconnect(reason: String): Boolean {
+        if (reconnectAttempt >= 3 || closed.get()) return false
+        reconnectAttempt++
+        val delayMs = backoffDelayMs(reconnectAttempt)
+        listener.onDebugLog("sys", "ws.reconnect", "attempt=$reconnectAttempt/3 wait=${delayMs}ms ($reason)")
+        listener.onStatusChanged("reconnecting", "网络波动，正在自动重连 ($reconnectAttempt/3)...")
+        scope.launch {
+            delay(delayMs)
+            if (!closed.get()) openSocket()
+        }
+        return true
     }
 
     private fun sendJson(obj: JSONObject, logSummary: String? = null) {
@@ -238,7 +266,13 @@ class MossLiveAdapter(
                         }
                     }
                 }
-                sendJson(JSONObject().put("action", "mic_state").put("enabled", true))
+                val wasReconnect = sessionEstablished
+                sessionEstablished = true
+                reconnectAttempt = 0
+                sendJson(JSONObject().put("action", "mic_state").put("enabled", lastMicEnabled))
+                if (wasReconnect && lastVideoEnabled && lastVideoSource != null) {
+                    setVideoState(lastVideoSource!!, true)
+                }
                 listener.onSessionReady(
                     SessionReadyInfo(
                         providerId = providerId,
@@ -248,7 +282,10 @@ class MossLiveAdapter(
                         requirePlaybackAck = true
                     )
                 )
-                listener.onStatusChanged("ready", "MOSS-Live 已连通 · 直接说话、共享屏幕或操控手机")
+                listener.onStatusChanged(
+                    "ready",
+                    if (wasReconnect) "已自动重连恢复通话 · 继续对话" else "MOSS-Live 已连通 · 直接说话、共享屏幕或操控手机"
+                )
             }
 
             "input.speech.started" -> listener.onStatusChanged("listening", "正在聆听...")
@@ -366,6 +403,7 @@ class MossLiveAdapter(
    - 第 1 优先级（带文字按钮）：优先用 phone_tap_text(text="...") 像素级零误差点击；如果屏幕有多个同名按钮（例如多个「去领奖」「领取」），务必传 near="旁边的词" 或 position="top/bottom/left/right" 精准区分！
    - 第 2 优先级（已标注数字编号 #1..#N 的图标/控件/红点/关闭X）：调用 phone_get_screen 查看截屏，对带数字小标签的目标直接调 phone_tap_id(id=数字) 零误差直击框中心！
    - 第 3 优先级（无文字且未标号的小图标：如左上角玩家头像、弹窗右上角白色 X、右下角宠物、小功能图标）：绝对不要凭感觉盲猜全屏格子！请先调用 phone_zoom(corner="top_left"|"top_right"|"bottom_right"|... 或 grid_cell="...") 把该区域放大 3 倍看清 Z1~Z36 狙击格，再立刻调用 phone_tap(zoom_cell="Z...") 一击命中！
+   - 第 4 优先级（长列表翻找 / 长按菜单 / 拖拽滑块）：找长列表里的菜单项（如设置里的「关于手机」「蓝牙」或长页面按钮）请直接用 phone_scroll_find(text="...", direction="down") 一步滚动定位并点击，不要反复手动 phone_swipe；长按用 phone_long_press，拖动滑块/地图用 phone_drag！
 3. 【绝不脑补成功、绝不空等】：工具返回 screen_changed=false 说明页面结构/文字未变化、刚才点偏了！此时系统已自动附带【3倍高清放大狙击图】（红十字=上次落点，Z1~Z36=狙击格），严禁谎称已打开或 phone_wait 空等，立刻看清红十字偏移方向并调 phone_tap(zoom_cell="Z...") 修正！
 4. 【坚持连续闭环】：每次只调 1 个工具；只要任务还没完成，收到工具返回后立刻在同一轮调下一个工具，不要只口头答应。
 5. 安全红线：绝不执行真实金钱充值、点券购买、输入密码/验证码或删除数据；遇到付费界面直接关掉跳过并告知用户。"""
@@ -499,12 +537,15 @@ class MossLiveAdapter(
     }
 
     override fun setMicState(enabled: Boolean) {
+        lastMicEnabled = enabled
         sendJson(JSONObject().put("action", "mic_state").put("enabled", enabled))
     }
 
     override fun setVideoState(source: String, enabled: Boolean) {
         if (isInterpret || negotiatedVideo == null) return
         val src = if (source == "screen") "screen" else "camera"
+        lastVideoSource = src
+        lastVideoEnabled = enabled
         sendJson(JSONObject().put("action", "video.state").put("source", src).put("enabled", enabled))
         if (enabled) {
             sendJson(JSONObject().put("action", "video.stream_focus").put("source", src))
@@ -613,6 +654,12 @@ class MossLiveAdapter(
     }
 
     companion object {
+        fun backoffDelayMs(attempt: Int): Long = when (attempt) {
+            1 -> 1000L
+            2 -> 2500L
+            else -> 5000L
+        }
+
         fun fetchVoices(apiBaseUrl: String, apiKey: String): List<VoiceItem> {
             val defaults = mutableListOf(
                 VoiceItem("6c3152b1-1d4f-4e49-ade3-09f447712fec", "暖暖（官方女声）"),

@@ -35,14 +35,18 @@ data class PhoneActionRecord(
     val summary: String,
     val status: String,
     val detail: String = "",
-    val ts: Long = System.currentTimeMillis()
+    val ts: Long = System.currentTimeMillis(),
+    val actionId: String = UUID.randomUUID().toString().take(8)
 )
 
 interface PhoneControlUiBridge {
     fun isActivityForeground(): Boolean
+    fun isMicMuted(): Boolean = false
     fun onConfirmRequested(req: PhoneConfirmRequest)
     fun onActionLogged(record: PhoneActionRecord)
     fun onEmergencyStopTriggered()
+    fun onToggleMicFromOverlay(): Boolean = false
+    fun onInterruptFromOverlay() {}
 }
 
 data class TextMatchCandidate(
@@ -194,6 +198,20 @@ class PhoneAgentController(
             }
         }
         "phone_swipe" -> "滑动屏幕：${args.optString("direction", "up")}"
+        "phone_scroll_find" -> "滚动查找「${args.optString("text")}」"
+        "phone_long_press" -> {
+            val reason = args.optString("reason").trim()
+            val text = args.optString("text").trim()
+            val id = args.optInt("id", -1)
+            val label = reason.ifEmpty { text.ifEmpty { if (id > 0) "编号 #$id" else args.optString("grid_cell", "目标") } }
+            "长按「$label」"
+        }
+        "phone_drag" -> {
+            val from = args.optString("from_cell").uppercase()
+            val to = args.optString("to_cell").uppercase()
+            val reason = args.optString("reason").trim()
+            if (reason.isNotEmpty()) "拖拽「$reason」($from→$to)" else "拖拽 $from → $to"
+        }
         "phone_key" -> "按下系统键：${args.optString("key", "back")}"
         "phone_input_text" -> "输入文字：「${args.optString("text").take(32)}」"
         "phone_open_app" -> "打开应用：${args.optString("app_name")}"
@@ -202,12 +220,17 @@ class PhoneAgentController(
         else -> "执行手机操作：$toolName"
     }
 
-    private fun log(tool: String, summary: String, status: String, detail: String = ""): PhoneActionRecord {
+    fun clearActionLogs() {
+        synchronized(recentActions) { recentActions.clear() }
+    }
+
+    private fun log(tool: String, summary: String, status: String, detail: String = "", actionId: String = UUID.randomUUID().toString().take(8)): PhoneActionRecord {
         Log.i("OmniLive", "PhoneAgent [$tool] $status: $summary ${if (detail.isNotBlank()) "($detail)" else ""}")
-        val rec = PhoneActionRecord(tool, summary, status, detail)
+        val rec = PhoneActionRecord(tool, summary, status, detail, System.currentTimeMillis(), actionId)
         synchronized(recentActions) {
-            recentActions.add(rec)
-            if (recentActions.size > 40) recentActions.removeAt(0)
+            val existingIdx = recentActions.indexOfFirst { it.actionId == actionId }
+            if (existingIdx >= 0) recentActions[existingIdx] = rec else recentActions.add(rec)
+            if (recentActions.size > 60) recentActions.removeAt(0)
         }
         uiBridge.onActionLogged(rec)
         return rec
@@ -253,7 +276,14 @@ class PhoneAgentController(
             }
         }
 
-        val needConfirm = when (configStore.safetyMode) {
+        // Hard financial / credential / destructive guardrail — enforces explicit confirmation EVEN in auto_all mode!
+        val resolvedMarkLabel = if (toolName == "phone_tap_id" || toolName == "phone_long_press") {
+            val id = args.optInt("id", -1)
+            lastMarks.firstOrNull { it.id == id }?.label.orEmpty()
+        } else ""
+        val guard = PhoneSafetyGuard.evaluate(toolName, args, resolvedMarkLabel)
+
+        val needConfirm = guard.requiresForceConfirm || when (configStore.safetyMode) {
             "confirm_all" -> true
             "auto_all" -> false
             else -> isSensitive(toolName, args)
@@ -262,11 +292,12 @@ class PhoneAgentController(
             val reqId = UUID.randomUUID().toString().take(10)
             val deferred = CompletableDeferred<Boolean>()
             pendingConfirmations[reqId] = deferred
-            val req = PhoneConfirmRequest(reqId, toolName, summary, args.toString())
+            val displaySummary = if (guard.requiresForceConfirm) "${guard.warningMessage}\n$summary" else summary
+            val req = PhoneConfirmRequest(reqId, toolName, displaySummary, args.toString())
             val svc = OmniAccessibilityService.instance
             if (!uiBridge.isActivityForeground() && svc != null) {
                 svc.showFloatingConfirm(req) { approved, switchAutoAll ->
-                    if (switchAutoAll) configStore.safetyMode = "auto_all"
+                    if (switchAutoAll && !guard.requiresForceConfirm) configStore.safetyMode = "auto_all"
                     resolveConfirmation(reqId, approved)
                 }
             } else {
@@ -280,14 +311,22 @@ class PhoneAgentController(
                 return JSONObject().put("ok", false).put("error", "timeout").put("message", "用户 25 秒内未确认，已取消。")
             }
             if (!approved) {
-                log(toolName, summary, "denied", "用户拒绝")
-                return JSONObject().put("ok", false).put("error", "user_denied").put("message", "用户拒绝了本次操作。")
+                val reason = if (guard.requiresForceConfirm) "高危支付/敏感操作硬护栏已拦截并由用户拒绝" else "用户拒绝"
+                log(toolName, summary, "denied", reason)
+                return JSONObject().put("ok", false).put("error", "user_denied").put("message", "$reason，请跳过该付费/高危操作并告知用户。")
             }
         }
 
         OmniAccessibilityService.instance?.let { svc ->
             if (!uiBridge.isActivityForeground() || toolName == "phone_open_app") {
-                svc.showStatusPill("AI · $summary") { uiBridge.onEmergencyStopTriggered() }
+                svc.showStatusPill(
+                    message = "AI · $summary",
+                    micMuted = uiBridge.isMicMuted(),
+                    statusDotColor = android.graphics.Color.parseColor("#F59E0B"),
+                    onToggleMic = { uiBridge.onToggleMicFromOverlay() },
+                    onInterrupt = { uiBridge.onInterruptFromOverlay() },
+                    onEmergencyStop = { uiBridge.onEmergencyStopTriggered() }
+                )
             }
         }
 
@@ -302,6 +341,9 @@ class PhoneAgentController(
                 "phone_zoom" -> execZoom(args, summary)
                 "phone_tap" -> execTap(args, summary)
                 "phone_swipe" -> execSwipe(args, summary)
+                "phone_scroll_find" -> execScrollFind(args, summary)
+                "phone_long_press" -> execLongPress(args, summary)
+                "phone_drag" -> execDrag(args, summary)
                 "phone_input_text" -> execInputText(args.optString("text"), summary)
                 "phone_get_screen" -> execGetScreen(summary)
                 "phone_wait" -> execWait(args, summary)
@@ -745,6 +787,212 @@ class PhoneAgentController(
         }
     }
 
+    /**
+     * Automatically scrolls a long list (Settings, WeChat, Taobao, game menus) up to max_scrolls times
+     * until target text appears in element-split OCR or Accessibility tree, optionally tapping it immediately!
+     * Note: direction="down" means scrolling DOWN the page (finger swipes UP).
+     */
+    private suspend fun execScrollFind(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_scroll_find", summary)
+        val query = args.optString("text").trim()
+        if (query.isEmpty()) return JSONObject().put("ok", false).put("message", "text 参数不能为空")
+        val scrollDir = args.optString("direction", "down").trim().lowercase()
+        val swipeDir = when (scrollDir) {
+            "up", "top" -> "down"     // scroll page upward -> finger swipes down
+            "left" -> "right"
+            "right" -> "left"
+            else -> "up"              // scroll page downward -> finger swipes up
+        }
+        val maxScrolls = args.optInt("max_scrolls", 5).coerceIn(1, 8)
+        val tapIfFound = args.optBoolean("tap_if_found", true)
+        activeZoomRegion = null
+
+        var scrollsDone = 0
+        var lastShot: CapturedScreen? = null
+        var prevHash: IntArray? = null
+
+        for (step in 0..maxScrolls) {
+            val fgBefore = svc.getForegroundPackageName()
+            val shot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = true)
+            if (shot != null) {
+                lastShot = shot
+                updateScreenState(shot)
+                val pool = mutableListOf<Triple<String, Float, Float>>()
+                for (t in shot.ocrTokens) pool.add(Triple(t.text, t.rx, t.ry))
+                for (m in shot.marks) {
+                    if (m.kind == "ui" && !m.label.startsWith("图标")) pool.add(Triple(m.label, m.rx, m.ry))
+                }
+                val (picked, _) = selectBestTextCandidate(query, pool)
+                if (picked != null) {
+                    if (!tapIfFound) {
+                        val annotated = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+                        if (annotated != null) updateScreenState(annotated)
+                        log("phone_scroll_find", summary, "done", "scrolls=$scrollsDone match=${picked.text} (仅定位)")
+                        return JSONObject().apply {
+                            put("ok", true)
+                            put("found", true)
+                            put("scrolls_used", scrollsDone)
+                            put("matched_text", picked.text)
+                            put("found_rx", (picked.rx * 1000).toInt() / 1000.0)
+                            put("found_ry", (picked.ry * 1000).toInt() / 1000.0)
+                            if (annotated != null) {
+                                put("marks", annotated.marksJson)
+                                put("ocr_elements", annotated.ocrElements)
+                                put("screenshot_data_url", annotated.dataUrl)
+                                put("screenshot_caption", fullScreenCaption(annotated))
+                            }
+                            put("message", "滚动 $scrollsDone 次后已找到「${picked.text}」！")
+                        }
+                    }
+                    // Safety check on resolved text before tapping
+                    val guard = PhoneSafetyGuard.evaluate("phone_tap_text", JSONObject().put("text", picked.text), picked.text)
+                    if (guard.requiresForceConfirm) {
+                        log("phone_scroll_find", summary, "blocked", "命中高危词 ${guard.matchedKeyword}")
+                        return JSONObject().put("ok", false).put("error", "safety_guard_blocked")
+                            .put("message", "${guard.warningMessage} 请改用 phone_tap_text 单独发起确认。")
+                    }
+                    return performTapAndVerify(
+                        svc = svc,
+                        toolName = "phone_scroll_find",
+                        summary = summary,
+                        rx = picked.rx,
+                        ry = picked.ry,
+                        tapDesc = "滚动${scrollsDone}次后命中「${picked.text}」",
+                        beforeHash = shot.thumbHash,
+                        beforeOcr = shot.ocrTokens,
+                        fgBefore = fgBefore,
+                        extraFields = {
+                            put("found", true)
+                            put("scrolls_used", scrollsDone)
+                            put("matched_text", picked.text)
+                        }
+                    )
+                }
+                // Stop early if scrolling hit the bottom/top of the list (screen stopped changing)
+                if (step > 0 && prevHash != null && OmniAccessibilityService.computeDiffPercent(prevHash, shot.thumbHash) < 1.2f) {
+                    break
+                }
+                prevHash = shot.thumbHash
+            }
+            if (step < maxScrolls) {
+                svc.swipeDirection(swipeDir, 0.52f)
+                scrollsDone++
+                delay(700)
+            }
+        }
+
+        val finalShot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true) ?: lastShot
+        if (finalShot != null) updateScreenState(finalShot)
+        log("phone_scroll_find", summary, "error", "滚动 $scrollsDone 次仍未找到「$query」")
+        return JSONObject().apply {
+            put("ok", false)
+            put("found", false)
+            put("scrolls_used", scrollsDone)
+            if (finalShot != null) {
+                put("marks", finalShot.marksJson)
+                put("ocr_elements", finalShot.ocrElements)
+                put("screenshot_data_url", finalShot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(finalShot))
+            }
+            put("message", "向 $scrollDir 滚动 $scrollsDone 次后未找到「$query」（可能已到列表尽头或文字表述不同）。请查看当前画面 ocr_elements 尝试近义词或换方向查找。")
+        }
+    }
+
+    private suspend fun execLongPress(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_long_press", summary)
+        val dur = args.optLong("duration_ms", 700L).coerceIn(400L, 2500L)
+        val (w, h) = svc.getScreenMetrics()
+        val (defCols, defRows) = OmniAccessibilityService.gridDimensions(w > h)
+        val cols = if ((w > h) == (lastGridCols > lastGridRows)) lastGridCols else defCols
+        val rows = if ((w > h) == (lastGridCols > lastGridRows)) lastGridRows else defRows
+
+        val fgBefore = svc.getForegroundPackageName()
+        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = true)
+        val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
+        val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
+
+        val id = args.optInt("id", -1)
+        val zoomCell = args.optString("zoom_cell").trim().uppercase()
+        val gridCell = args.optString("grid_cell").trim().uppercase()
+        val text = args.optString("text").trim()
+
+        val pt: Pair<Float, Float>? = when {
+            id > 0 -> lastMarks.firstOrNull { it.id == id }?.let { it.rx to it.ry }
+            zoomCell.isNotEmpty() -> activeZoomRegion?.resolveZoomCell(zoomCell)
+            text.isNotEmpty() -> {
+                val pool = mutableListOf<Triple<String, Float, Float>>()
+                beforeOcr.forEach { pool.add(Triple(it.text, it.rx, it.ry)) }
+                (beforeShot?.marks ?: lastMarks).filter { it.kind == "ui" && !it.label.startsWith("图标") }
+                    .forEach { pool.add(Triple(it.label, it.rx, it.ry)) }
+                selectBestTextCandidate(text, pool).first?.let { it.rx to it.ry }
+            }
+            gridCell.isNotEmpty() -> parseGridCell(gridCell, args.optString("sub", "center"), cols, rows)
+            args.has("rx") && args.has("ry") -> args.optDouble("rx").toFloat() to args.optDouble("ry").toFloat()
+            else -> null
+        }
+
+        if (pt == null) {
+            log("phone_long_press", summary, "error", "无法定位长按目标")
+            return JSONObject().put("ok", false).put("message", "无法定位长按目标，请提供有效的 id / text / zoom_cell / grid_cell。")
+        }
+
+        val ok = svc.longPressNormalized(pt.first, pt.second, dur)
+        if (ok) delay(900)
+        val fgAfter = svc.getForegroundPackageName()
+        val afterShot = svc.captureScreenshot(drawOverlay = true, lastTapRx = pt.first, lastTapRy = pt.second, runOcr = true, includeMarks = true)
+        val change = OmniAccessibilityService.evaluateScreenChange(beforeHash, afterShot?.thumbHash, beforeOcr, afterShot?.ocrTokens ?: emptyList(), fgBefore, fgAfter)
+        if (afterShot != null) updateScreenState(afterShot)
+        log("phone_long_press", summary, if (ok) "done" else "error", "rx=${"%.3f".format(pt.first)} ry=${"%.3f".format(pt.second)} dur=${dur}ms changed=${change.changed}")
+        return JSONObject().apply {
+            put("ok", ok)
+            put("screen_changed", change.changed)
+            if (afterShot != null) {
+                put("marks", afterShot.marksJson)
+                put("ocr_elements", afterShot.ocrElements)
+                put("screenshot_data_url", afterShot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(afterShot))
+            }
+            put("message", if (ok) "已长按目标（${dur}ms）并附带最新标注截屏。" else "长按手势被中断")
+        }
+    }
+
+    private suspend fun execDrag(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_drag", summary)
+        val fromCell = args.optString("from_cell").trim().uppercase()
+        val toCell = args.optString("to_cell").trim().uppercase()
+        val dur = args.optLong("duration_ms", 420L).coerceIn(180L, 1800L)
+        val (w, h) = svc.getScreenMetrics()
+        val (defCols, defRows) = OmniAccessibilityService.gridDimensions(w > h)
+        val cols = if ((w > h) == (lastGridCols > lastGridRows)) lastGridCols else defCols
+        val rows = if ((w > h) == (lastGridCols > lastGridRows)) lastGridRows else defRows
+
+        val fromPt = parseGridCell(fromCell, "center", cols, rows)
+        val toPt = parseGridCell(toCell, "center", cols, rows)
+        if (fromPt == null || toPt == null) {
+            log("phone_drag", summary, "error", "无效的格子 from=$fromCell to=$toCell")
+            return JSONObject().put("ok", false).put("message", "拖拽起止格子无效（横屏 A1~P8，竖屏 A1~H16）。")
+        }
+        val ok = svc.dragNormalized(fromPt.first, fromPt.second, toPt.first, toPt.second, dur)
+        activeZoomRegion = null
+        if (ok) delay(850)
+        val shot = svc.captureScreenshot(drawOverlay = true, lastTapRx = toPt.first, lastTapRy = toPt.second, runOcr = true, includeMarks = true)
+        if (shot != null) updateScreenState(shot)
+        log("phone_drag", summary, if (ok) "done" else "error", "$fromCell->$toCell dur=${dur}ms")
+        return JSONObject().apply {
+            put("ok", ok)
+            if (shot != null) {
+                put("marks", shot.marksJson)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
+            }
+            put("message", if (ok) "已将目标从 $fromCell 拖拽至 $toCell 并附带最新截屏。" else "拖拽失败")
+        }
+    }
+
     private fun execInputText(text: String, summary: String): JSONObject {
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_input_text", summary)
@@ -1017,6 +1265,41 @@ class PhoneAgentController(
                     .put("distance_ratio", JSONObject().put("type", "number"))
                 ).put("required", JSONArray().put("direction")),
                 "sync", false
+            ),
+            ToolSpec(
+                "phone_scroll_find",
+                "【长列表神器】在设置、微信、商城或活动长页面中自动连续滚动查找指定文字（默认往下翻页 direction='down'），一找到就立刻停止并可直接点击（tap_if_found=true），避免反复手动滑动！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("text", JSONObject().put("type", "string").put("description", "要查找的菜单项或按钮文字，例如 关于手机、我的设备、电池、蓝牙"))
+                    .put("direction", JSONObject().put("type", "string").put("enum", JSONArray().put("down").put("up").put("left").put("right")).put("description", "页面滚动方向：down 向下翻页（默认），up 向上翻页"))
+                    .put("max_scrolls", JSONObject().put("type", "integer").put("description", "最多滚动次数（1~8，默认 5）"))
+                    .put("tap_if_found", JSONObject().put("type", "boolean").put("description", "找到后是否立即精准点击（默认 true）"))
+                ).put("required", JSONArray().put("text")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_long_press",
+                "长按屏幕上的按钮、消息气泡或应用图标以呼出快捷菜单（支持传 id、text、zoom_cell 或 grid_cell）。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("id", JSONObject().put("type", "integer").put("description", "截屏标注的数字编号"))
+                    .put("text", JSONObject().put("type", "string").put("description", "目标文字"))
+                    .put("zoom_cell", JSONObject().put("type", "string").put("description", "放大图狙击格 Z1~Z36"))
+                    .put("grid_cell", JSONObject().put("type", "string").put("description", "全屏网格编号"))
+                    .put("duration_ms", JSONObject().put("type", "integer").put("description", "长按时长毫秒（400~2500，默认 700）"))
+                    .put("reason", JSONObject().put("type", "string").put("description", "长按目标说明"))
+                ),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_drag",
+                "按全屏网格编号执行精确两点拖拽（用于拖动进度条、亮度滑块、地图平移或排序）。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("from_cell", JSONObject().put("type", "string").put("description", "起点网格编号（如 C5）"))
+                    .put("to_cell", JSONObject().put("type", "string").put("description", "终点网格编号（如 H5）"))
+                    .put("duration_ms", JSONObject().put("type", "integer").put("description", "拖拽耗时毫秒（180~1800，默认 420）"))
+                    .put("reason", JSONObject().put("type", "string").put("description", "拖拽目的"))
+                ).put("required", JSONArray().put("from_cell").put("to_cell")),
+                "async_effect", false
             ),
             ToolSpec(
                 "phone_key",

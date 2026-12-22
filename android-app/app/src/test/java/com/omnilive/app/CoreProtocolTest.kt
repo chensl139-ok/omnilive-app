@@ -38,6 +38,9 @@ class CoreProtocolTest {
         assertTrue("phone_tap_id" in names)
         assertTrue("phone_zoom" in names)
         assertTrue("phone_tap_text" in names)
+        assertTrue("phone_scroll_find" in names)
+        assertTrue("phone_long_press" in names)
+        assertTrue("phone_drag" in names)
     }
 
     @Test
@@ -133,5 +136,62 @@ class CoreProtocolTest {
             beforeHash, afterHash, lobbyOcr, profileOcr, "com.tencent.tmgp.sgame", "com.tencent.tmgp.sgame"
         )
         assertTrue("Real profile transition MUST be flagged changed", hit.changed)
+    }
+
+    @Test
+    fun resolveMossEndpointsMapsPortalAndCustomHostsAccurately() {
+        val official = com.omnilive.app.model.ProviderCatalog.resolveMossEndpoints("https://platform.moss.cn/")
+        assertEquals("https://api.mosi.cn", official.second)
+        assertEquals("wss://api.mosi.cn/v1/realtime", official.third)
+
+        val custom = com.omnilive.app.model.ProviderCatalog.resolveMossEndpoints("http://127.0.0.1:9090/custom")
+        assertEquals("http://127.0.0.1:9090", custom.second)
+        assertEquals("ws://127.0.0.1:9090/custom", custom.third)
+    }
+
+    @Test
+    fun gridCellSubOffsetsStayWithinCellBounds() {
+        val center = PhoneAgentController.parseGridCell("E4", "center", 16, 8)!!
+        val tl = PhoneAgentController.parseGridCell("E4", "tl", 16, 8)!!
+        val br = PhoneAgentController.parseGridCell("E4", "br", 16, 8)!!
+        assertTrue(tl.first < center.first && tl.second < center.second)
+        assertTrue(br.first > center.first && br.second > center.second)
+        assertEquals(null, PhoneAgentController.parseGridCell("Z99", "center", 16, 8))
+    }
+
+    @Test
+    fun zoomRegionClampsAllCornersInsideUnitSquare() {
+        for (corner in listOf("top_left", "top_right", "bottom_left", "bottom_right", "center")) {
+            val z = OmniAccessibilityService.computeZoomRegion(0.5f, 0.5f, isLandscape = true, corner = corner)
+            assertTrue(z.left >= 0f && z.top >= 0f && z.right <= 1f && z.bottom <= 1f)
+            assertNotNull(z.resolveZoomCell("Z1"))
+            assertNotNull(z.resolveZoomCell("Z36"))
+            assertEquals(null, z.resolveZoomCell("Z37"))
+        }
+    }
+
+    @Test
+    fun fuzzyOcrMatcherRecoversSingleCharacterMisread() {
+        val pool = listOf(Triple("战今奖励", 0.72f, 0.44f), Triple("商城", 0.10f, 0.90f))
+        val (picked, _) = PhoneAgentController.selectBestTextCandidate("战令奖励", pool)
+        assertNotNull(picked)
+        assertEquals(0.72f, picked!!.rx, 0.001f)
+    }
+
+    @Test
+    fun foregroundPackageSwitchAlwaysCountsAsScreenChange() {
+        val sameHash = IntArray(512) { 0xFF112233.toInt() }
+        val res = OmniAccessibilityService.evaluateScreenChange(
+            sameHash, sameHash, emptyList(), emptyList(), "com.omnilive.app", "com.android.settings"
+        )
+        assertTrue(res.changed)
+    }
+
+    @Test
+    fun pcmResamplerComputeRmsDistinguishesSilenceFromSignal() {
+        val silence = ByteArray(640)
+        val loud = ByteArray(640) { idx -> if (idx % 2 == 0) 0x00 else 0x40 }
+        assertEquals(0f, PcmResampler.computeRms(silence), 0.001f)
+        assertTrue(PcmResampler.computeRms(loud) > 0.2f)
     }
 }
