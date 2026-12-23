@@ -52,6 +52,12 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+data class InputTextResult(
+    val ok: Boolean,
+    val submitted: Boolean,
+    val method: String // "set_text" | "paste_guard" | "no_editable"
+)
+
 data class OcrToken(
     val text: String,
     val left: Float,
@@ -154,7 +160,8 @@ data class CapturedScreen(
     val marks: List<ScreenMark>,
     val marksJson: JSONArray,
     val zoomDataUrl: String? = null,
-    val zoomRegion: ZoomRegion? = null
+    val zoomRegion: ZoomRegion? = null,
+    val a11yDigest: String = ""
 )
 
 data class ZoomCaptureResult(
@@ -228,7 +235,452 @@ class OmniAccessibilityService : AccessibilityService() {
     }
 
     fun getForegroundPackageName(): String {
+        val topWinPkg = runCatching {
+            windows
+                ?.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+                ?.maxByOrNull { it.layer }
+                ?.root?.packageName?.toString()
+        }.getOrNull()
+        if (!topWinPkg.isNullOrBlank()) return topWinPkg
         return runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("")
+    }
+
+    /**
+     * Returns true for thin top Status Bar or thin bottom Navigation/Gesture Bar windows
+     * (`TYPE_SYSTEM` from `com.android.systemui`), so they NEVER steal top-window priority
+     * from the foreground application (`com.miui.calculator`, `com.android.settings`, etc.),
+     * while preserving real system modals (AlertDialogs, Notification Shade, Permission Popups).
+     */
+    private fun isSystemBarWindow(win: android.view.accessibility.AccessibilityWindowInfo, screenH: Int): Boolean {
+        if (win.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return false
+        val rect = Rect()
+        runCatching { win.getBoundsInScreen(rect) }
+        if (rect.isEmpty) return false
+        val pkg = win.root?.packageName?.toString().orEmpty()
+        val isThinTopBar = rect.top <= 8 && rect.bottom <= (screenH * 0.095f).toInt()
+        val isThinBottomBar = rect.top >= (screenH * 0.905f).toInt()
+        val isTinySystemUi = pkg == "com.android.systemui" && rect.height() <= (screenH * 0.10f).toInt()
+        return isThinTopBar || isThinBottomBar || isTinySystemUi
+    }
+
+    /**
+     * Returns all interactive accessibility window roots ordered from topmost layer downward,
+     * excluding thin Status/Navigation bars (and excluding IME unless requested), falling back
+     * to `rootInActiveWindow` when `windows` is empty.
+     * Crucial for detecting system AlertDialogs (e.g. HyperOS Force-Stop confirmation) and Recents!
+     */
+    private fun allInteractiveRoots(includeIme: Boolean = false): List<Pair<Int, AccessibilityNodeInfo>> {
+        val list = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        val (_, screenH) = getScreenMetrics()
+        runCatching {
+            val wins = windows?.sortedByDescending { it.layer }.orEmpty()
+            for (win in wins) {
+                val t = win.type
+                val allowed = t == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION ||
+                    (t == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM && !isSystemBarWindow(win, screenH)) ||
+                    (includeIme && t == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+                if (allowed) {
+                    val r = win.root
+                    if (r != null) list.add(win.layer to r)
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            rootInActiveWindow?.let { list.add(0 to it) }
+        }
+        return list
+    }
+
+    private fun isEffectivelyEnabled(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isEnabled) return false
+        var cur: AccessibilityNodeInfo? = node.parent
+        var hops = 0
+        while (cur != null && hops < 4) {
+            if (!cur.isEnabled) return false
+            if (cur.isClickable) return cur.isEnabled
+            cur = cur.parent
+            hops++
+        }
+        return true
+    }
+
+    private fun findClickableAncestor(node: AccessibilityNodeInfo, maxHops: Int = 4): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (cur != null && hops <= maxHops) {
+            if (cur.isClickable || cur.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
+                return cur
+            }
+            cur = cur.parent
+            hops++
+        }
+        return null
+    }
+
+    private fun nodeToHit(node: AccessibilityNodeInfo, w: Int, h: Int): UiNodeHit? {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.isEmpty) return null
+        if (rect.right <= 2 || rect.left >= w - 2 || rect.bottom <= 2 || rect.top >= h - 2) return null
+        val wf = w.toFloat().coerceAtLeast(1f)
+        val hf = h.toFloat().coerceAtLeast(1f)
+        val l = (rect.left / wf).coerceIn(0f, 1f)
+        val t = (rect.top / hf).coerceIn(0f, 1f)
+        val r = (rect.right / wf).coerceIn(0f, 1f)
+        val b = (rect.bottom / hf).coerceIn(0f, 1f)
+        val cx = ((l + r) * 0.5f).coerceIn(0.005f, 0.995f)
+        val cy = ((t + b) * 0.5f).coerceIn(0.005f, 0.995f)
+        val txt = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val label = txt.ifEmpty { desc }
+        val resTail = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty()
+        val effEnabled = isEffectivelyEnabled(node)
+        val clickable = node.isClickable || findClickableAncestor(node) != null
+        return UiNodeHit(
+            label = label,
+            viewIdTail = resTail,
+            className = node.className?.toString().orEmpty(),
+            left = l,
+            top = t,
+            right = r,
+            bottom = b,
+            rx = cx,
+            ry = cy,
+            isEnabled = node.isEnabled,
+            isClickable = clickable,
+            effectivelyEnabled = effEnabled,
+            nodeRef = node
+        )
+    }
+
+    /**
+     * Multi-window Accessibility node finder used by AppLifecycleEngine (Force-Stop, Recents Clear-All).
+     * Strictly filters out [excludeKeywords] so dangerous App Info actions (Uninstall / Clear Data)
+     * can NEVER match.
+     */
+    fun findNodeByMatchers(
+        textKeywords: List<String>,
+        resourceIdHints: List<String> = emptyList(),
+        excludeKeywords: List<String> = emptyList()
+    ): UiNodeHit? {
+        val roots = allInteractiveRoots()
+        if (roots.isEmpty()) return null
+        val (w, h) = getScreenMetrics()
+        val kwLow = textKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val idLow = resourceIdHints.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val exLow = excludeKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+        var bestHit: UiNodeHit? = null
+        var bestScore = -1
+
+        fun walk(node: AccessibilityNodeInfo) {
+            if (node.isVisibleToUser) {
+                val txt = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val label = txt.ifEmpty { desc }
+                val low = label.lowercase()
+                val resTail = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty().lowercase()
+
+                // Hard exclusion check on self label & immediate children labels if container
+                val excluded = exLow.any { ex -> low.contains(ex) }
+                if (!excluded) {
+                    var score = -1
+                    if (low.isNotEmpty() && kwLow.any { low == it }) {
+                        score = 100
+                    } else if (low.isNotEmpty() && kwLow.any { low.contains(it) }) {
+                        score = 85
+                    } else if (resTail.isNotEmpty() && idLow.any { resTail == it || resTail.contains(it) }) {
+                        // Also check direct child text doesn't match excluded labels (e.g. right_button = Uninstall!)
+                        val childExcluded = (0 until node.childCount).any { idx ->
+                            val c = node.getChild(idx)
+                            val ct = (c?.text?.toString().orEmpty() + " " + c?.contentDescription?.toString().orEmpty()).lowercase()
+                            exLow.any { ct.contains(it) }
+                        }
+                        if (!childExcluded) score = 70
+                    }
+                    if (score > 0) {
+                        val hit = nodeToHit(node, w, h)
+                        if (hit != null) {
+                            // Prefer clickable & enabled nodes on tie
+                            val finalScore = score + (if (hit.isClickable) 5 else 0) + (if (hit.effectivelyEnabled) 3 else 0)
+                            if (finalScore > bestScore) {
+                                bestScore = finalScore
+                                bestHit = hit
+                            }
+                        }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+
+        for ((_, root) in roots) {
+            // Skip our own overlay window!
+            if (root.packageName?.toString() == packageName) continue
+            walk(root)
+        }
+        return bestHit
+    }
+
+    /**
+     * Finds the positive confirmation button inside a system AlertDialog / bottom sheet
+     * (e.g. HyperOS / AOSP Force-Stop confirm popup), prioritizing android:id/button1 and
+     * topmost dialog windows so we NEVER accidentally re-click the underlying App Info bar.
+     */
+    fun findDialogConfirmButton(
+        positiveLabels: List<String>,
+        excludeLabels: List<String> = emptyList()
+    ): UiNodeHit? {
+        val roots = allInteractiveRoots().filter { it.second.packageName?.toString() != packageName }
+        if (roots.isEmpty()) return null
+        val (w, h) = getScreenMetrics()
+        val posLow = positiveLabels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val exLow = excludeLabels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+        val topLayer = roots.maxOfOrNull { it.first } ?: 0
+        val hasMultiWindows = roots.map { it.first }.distinct().size >= 2
+
+        var bestHit: UiNodeHit? = null
+        var bestScore = -1
+
+        fun scanRoot(root: AccessibilityNodeInfo, isTopLayer: Boolean) {
+            fun walk(node: AccessibilityNodeInfo) {
+                if (node.isVisibleToUser) {
+                    val txt = node.text?.toString()?.trim().orEmpty()
+                    val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                    val label = txt.ifEmpty { desc }
+                    val low = label.lowercase()
+                    val resTail = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty().lowercase()
+                    val cls = node.className?.toString().orEmpty().lowercase()
+
+                    val excluded = exLow.any { low.contains(it) }
+                    if (!excluded && low.isNotEmpty()) {
+                        val isPositiveId = resTail == "button1" || resTail.contains("positive") || resTail == "confirm" || resTail == "btn_ok"
+                        val isExplicitConfirmWord = low == "确定" || low == "ok" || low == "确认"
+                        val matchesPositiveLabel = posLow.any { low == it || low.contains(it) }
+                        val looksLikeButton = cls.contains("button") || node.isClickable || findClickableAncestor(node, 2) != null
+
+                        // Avoid re-tapping the underlying App Info bottom bar ("结束运行") when no dialog popped yet:
+                        // If there's only 1 window, require either positive dialog button ID (button1) or explicit "确定/OK"!
+                        val allowed = when {
+                            isPositiveId && matchesPositiveLabel -> true
+                            isExplicitConfirmWord && looksLikeButton -> true
+                            hasMultiWindows && isTopLayer && matchesPositiveLabel && looksLikeButton -> true
+                            else -> false
+                        }
+
+                        if (allowed) {
+                            val hit = nodeToHit(node, w, h)
+                            if (hit != null && hit.effectivelyEnabled) {
+                                var score = 60
+                                if (isPositiveId) score += 40
+                                if (isExplicitConfirmWord) score += 25
+                                if (isTopLayer) score += 20
+                                if (cls.contains("button")) score += 10
+                                if (score > bestScore) {
+                                    bestScore = score
+                                    bestHit = hit
+                                }
+                            }
+                        }
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    walk(child)
+                }
+            }
+            walk(root)
+        }
+
+        for ((layer, root) in roots) {
+            scanRoot(root, layer == topLayer)
+        }
+        return bestHit
+    }
+
+    /**
+     * Hybrid Accessibility click: tries direct `ACTION_CLICK` on the node or its nearest clickable
+     * ancestor first (zero coordinate drift!), then falls back to normalized touch gesture.
+     */
+    suspend fun clickNodeOrCenter(hit: UiNodeHit): Boolean {
+        val ref = hit.nodeRef
+        if (ref != null) {
+            val clickable = findClickableAncestor(ref, 4)
+            if (clickable != null && clickable.isEnabled) {
+                val (w, h) = getScreenMetrics()
+                annotationOverlay.showTapPulse(hit.rx * w, hit.ry * h, isLongPress = false)
+                val ok = runCatching { clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                if (ok) {
+                    Log.i(TAG, "clickNodeOrCenter ACTION_CLICK OK label='${hit.label}' id='${hit.viewIdTail}'")
+                    return true
+                }
+            }
+        }
+        return tapNormalized(hit.rx, hit.ry)
+    }
+
+    /**
+     * Finds a clickable native Accessibility node containing (rx, ry) for hybrid ACTION_CLICK
+     * in standard Android apps (skipped on full-screen SurfaceView/game canvases).
+     */
+    fun findClickableNodeAt(rx: Float, ry: Float, expectedText: String? = null): UiNodeHit? {
+        val roots = allInteractiveRoots().filter { it.second.packageName?.toString() != packageName }
+        if (roots.isEmpty()) return null
+        val (w, h) = getScreenMetrics()
+        val px = (rx * w).toInt()
+        val py = (ry * h).toInt()
+        val rect = Rect()
+        val expectedLow = expectedText?.trim()?.lowercase().orEmpty()
+
+        var best: UiNodeHit? = null
+        var bestArea = Float.MAX_VALUE
+        var bestMatchedText = false
+
+        fun walk(node: AccessibilityNodeInfo) {
+            if (!node.isVisibleToUser) return
+            node.getBoundsInScreen(rect)
+            if (!rect.isEmpty && rect.contains(px, py)) {
+                val wf = w.toFloat().coerceAtLeast(1f)
+                val hf = h.toFloat().coerceAtLeast(1f)
+                val wRatio = rect.width() / wf
+                val hRatio = rect.height() / hf
+                // Exclude full-screen container / game SurfaceView canvases
+                if (wRatio < 0.90f || hRatio < 0.35f) {
+                    val clickable = findClickableAncestor(node, 3)
+                    if (clickable != null && clickable.isEnabled) {
+                        val txt = node.text?.toString()?.trim().orEmpty().ifEmpty { node.contentDescription?.toString()?.trim().orEmpty() }
+                        val textMatch = expectedLow.isNotEmpty() && txt.lowercase().let { it == expectedLow || it.contains(expectedLow) || expectedLow.contains(it) }
+                        val area = wRatio * hRatio
+                        val hit = nodeToHit(node, w, h)
+                        if (hit != null && hit.effectivelyEnabled) {
+                            if ((textMatch && !bestMatchedText) || (textMatch == bestMatchedText && area < bestArea)) {
+                                best = hit
+                                bestArea = area
+                                bestMatchedText = textMatch
+                            }
+                        }
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    walk(child)
+                }
+            }
+        }
+        roots.firstOrNull()?.second?.let { walk(it) }
+        return best
+    }
+
+    /**
+     * Collects task cards currently visible in system Recents (HyperOS 2-column grid or AOSP carousel).
+     */
+    fun collectRecentTaskCards(): List<RecentTaskCard> {
+        val roots = allInteractiveRoots().filter { it.second.packageName?.toString() != packageName }
+        if (roots.isEmpty()) return emptyList()
+        val (w, h) = getScreenMetrics()
+        val wf = w.toFloat().coerceAtLeast(1f)
+        val hf = h.toFloat().coerceAtLeast(1f)
+        val rect = Rect()
+        val out = mutableListOf<RecentTaskCard>()
+        val ignoreWords = setOf("清理", "全部清除", "清除全部", "全部关闭", "小窗应用", "分屏", "清除后台", "clear all", "close all")
+
+        fun extractChildLabel(node: AccessibilityNodeInfo, depth: Int = 0): String {
+            if (depth > 3) return ""
+            val t = node.text?.toString()?.trim().orEmpty().ifEmpty { node.contentDescription?.toString()?.trim().orEmpty() }
+            if (t.isNotEmpty() && t.length <= 28 && !t.contains("内存") && !t.contains("GB")) return t
+            for (i in 0 until node.childCount) {
+                val c = node.getChild(i) ?: continue
+                val sub = extractChildLabel(c, depth + 1)
+                if (sub.isNotEmpty()) return sub
+            }
+            return ""
+        }
+
+        fun walk(node: AccessibilityNodeInfo) {
+            if (!node.isVisibleToUser) return
+            node.getBoundsInScreen(rect)
+            val wRatio = rect.width() / wf
+            val hRatio = rect.height() / hf
+            val cx = ((rect.left + rect.right) * 0.5f / wf).coerceIn(0.01f, 0.99f)
+            val cy = ((rect.top + rect.bottom) * 0.5f / hf).coerceIn(0.01f, 0.99f)
+            val resTail = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty().lowercase()
+
+            val looksLikeCard = wRatio in 0.24f..0.90f && hRatio in 0.16f..0.78f && cy in 0.12f..0.82f &&
+                !resTail.contains("clear") && !resTail.contains("dock") && !resTail.contains("nav")
+
+            if (looksLikeCard) {
+                val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+                val rawText = node.text?.toString()?.trim().orEmpty()
+                val candidateLabel = (rawDesc.ifEmpty { rawText }.ifEmpty { extractChildLabel(node) })
+                    .substringBefore(",").substringBefore("，").trim()
+                val low = candidateLabel.lowercase()
+                if (candidateLabel.isNotEmpty() &&
+                    ignoreWords.none { low == it || low.contains(it) } &&
+                    !low.contains("可用") && !low.contains("gb")
+                ) {
+                    val dup = out.any { it.label.equals(candidateLabel, ignoreCase = true) }
+                    if (!dup) {
+                        val l = (rect.left / wf).coerceIn(0f, 1f)
+                        val t = (rect.top / hf).coerceIn(0f, 1f)
+                        val r = (rect.right / wf).coerceIn(0f, 1f)
+                        val b = (rect.bottom / hf).coerceIn(0f, 1f)
+                        out.add(RecentTaskCard(candidateLabel.take(28), cx, cy, wRatio, hRatio, l, t, r, b, zIndex = out.size))
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+
+        for ((_, root) in roots) walk(root)
+        return out
+    }
+
+    /**
+     * Lightweight structured screen state summary injected into tool outputs so models understand
+     * foreground app, keyboard/input focus, and active system dialogs without guessing.
+     */
+    fun inspectScreenContext(): JSONObject {
+        val roots = allInteractiveRoots().filter { it.second.packageName?.toString() != packageName }
+        val fg = getForegroundPackageName()
+        var hasFocus = false
+        var editableCount = 0
+        val dialogButtons = mutableListOf<String>()
+
+        fun walk(node: AccessibilityNodeInfo) {
+            if (!node.isVisibleToUser) return
+            if (node.isEditable) {
+                editableCount++
+                if (node.isFocused) hasFocus = true
+            }
+            val cls = node.className?.toString().orEmpty().lowercase()
+            if (cls.contains("button") && dialogButtons.size < 6) {
+                val t = node.text?.toString()?.trim().orEmpty().ifEmpty { node.contentDescription?.toString()?.trim().orEmpty() }
+                if (t.isNotEmpty() && t.length <= 16 && t !in dialogButtons) {
+                    dialogButtons.add(t)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+        roots.firstOrNull()?.second?.let { walk(it) }
+
+        return JSONObject().apply {
+            put("foreground_package", fg)
+            put("has_input_focus", hasFocus)
+            put("editable_count", editableCount)
+            if (dialogButtons.isNotEmpty()) {
+                put("visible_buttons", JSONArray(dialogButtons))
+            }
+        }
     }
 
     suspend fun tapNormalized(rx: Float, ry: Float): Boolean {
@@ -341,22 +793,58 @@ class OmniAccessibilityService : AccessibilityService() {
         else -> false
     }
 
-    fun inputTextIntoFocusedField(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: findFirstEditable(root)
-            ?: return false
+    fun inputTextIntoFocusedField(
+        text: String,
+        clearFirst: Boolean = false,
+        submit: Boolean = false
+    ): InputTextResult {
+        val roots = allInteractiveRoots(includeIme = true).filter { it.second.packageName?.toString() != packageName }
+        val target = roots.firstNotNullOfOrNull { (_, r) -> r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
+            ?: roots.firstNotNullOfOrNull { (_, r) -> findFirstEditable(r) }
+            ?: return InputTextResult(ok = false, submitted = false, method = "no_editable")
+
+        if (clearFirst) {
+            val clearArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            }
+            runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs) }
+        }
+
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            return true
+        var method = "set_text"
+        var written = runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+        if (!written) {
+            // Fallback for custom WebView/chat inputs: paste via PasteGuard so user's clipboard is preserved!
+            method = "paste_guard"
+            written = PasteGuard.runWithTemporaryClipboard(this, text) {
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }
         }
-        // Fallback for custom WebView/chat inputs: paste via PasteGuard so user's clipboard is preserved!
-        return PasteGuard.runWithTemporaryClipboard(this, text) {
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+
+        var submitted = false
+        if (written && submit) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                submitted = runCatching {
+                    target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                }.getOrDefault(false)
+            }
+            if (!submitted) {
+                // Fallback: look for visible Search/Send/Go button in IME or app bar
+                val submitBtn = findNodeByMatchers(
+                    textKeywords = listOf("搜索", "发送", "前往", "完成", "search", "send", "go"),
+                    resourceIdHints = listOf("search_go_btn", "action_search", "send_btn", "btn_send", "search_button")
+                )
+                if (submitBtn != null && submitBtn.effectivelyEnabled) {
+                    val clickable = submitBtn.nodeRef?.let { findClickableAncestor(it, 3) }
+                    submitted = clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+                }
+            }
         }
+
+        return InputTextResult(ok = written, submitted = submitted, method = method)
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -370,21 +858,31 @@ class OmniAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Collects ALL visible interactive Accessibility nodes, INCLUDING icon-only clickable buttons
-     * that have no text or contentDescription (inferring friendly hints from viewIdResourceName).
+     * Collects ALL visible interactive Accessibility nodes from the topmost interactive windows
+     * (never prematurely aborting before reaching bottom keypads/tabs!), climbing to clickable
+     * parents so coordinates hit the exact clickable container center, and normalizing against
+     * [refW] x [refH] (matching the screenshot bitmap frame 1:1).
      */
-    fun collectAccessibilityCandidates(maxItems: Int = 50): List<ScreenMark> {
-        val root = rootInActiveWindow ?: return emptyList()
-        val (w, h) = getScreenMetrics()
+    fun collectAccessibilityCandidates(
+        maxItems: Int = 60,
+        refW: Int = 0,
+        refH: Int = 0
+    ): List<ScreenMark> {
+        val roots = allInteractiveRoots().filter { it.second.packageName?.toString() != packageName }
+        if (roots.isEmpty()) return emptyList()
+        val (fallbackW, fallbackH) = getScreenMetrics()
+        val w = if (refW > 100) refW else fallbackW
+        val h = if (refH > 100) refH else fallbackH
         val wf = w.toFloat().coerceAtLeast(1f)
         val hf = h.toFloat().coerceAtLeast(1f)
         val isLand = w > h
         val (gridCols, gridRows) = gridDimensions(isLand)
         val rect = Rect()
+        val parentRect = Rect()
         val raw = mutableListOf<ScreenMark>()
 
         fun hasClickAction(node: AccessibilityNodeInfo): Boolean {
-            if (node.isClickable || node.isCheckable) return true
+            if (node.isClickable || node.isCheckable || node.isEditable) return true
             return node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
         }
 
@@ -395,19 +893,48 @@ class OmniAccessibilityService : AccessibilityService() {
             return tail
         }
 
+        fun extractCompactLabel(node: AccessibilityNodeInfo, depth: Int = 0): String {
+            val txt = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val self = txt.ifEmpty { desc }
+            if (self.isNotEmpty() || depth >= 2) return self
+            for (i in 0 until node.childCount.coerceAtMost(4)) {
+                val c = node.getChild(i) ?: continue
+                val sub = extractCompactLabel(c, depth + 1)
+                if (sub.isNotEmpty()) return sub
+            }
+            return ""
+        }
+
         fun walk(node: AccessibilityNodeInfo) {
-            if (raw.size >= maxItems * 2) return
+            if (raw.size >= 240) return
             if (node.isVisibleToUser) {
                 val txt = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                val clickable = hasClickAction(node)
-                val label = txt.ifEmpty { desc }
-                if (label.isNotEmpty() || clickable) {
+                val directClickable = hasClickAction(node)
+                val clickableParent = if (!directClickable && (txt.isNotEmpty() || desc.isNotEmpty())) {
+                    findClickableAncestor(node, 2)
+                } else null
+                val effectiveClickable = directClickable || clickableParent != null
+                val label = txt.ifEmpty { desc }.ifEmpty {
+                    if (directClickable) extractCompactLabel(node) else ""
+                }
+                if (label.isNotEmpty() || directClickable) {
                     node.getBoundsInScreen(rect)
+                    // If a label lives inside a reasonably compact clickable parent (e.g. button/tab/row),
+                    // anchor to the clickable parent's bounds for zero-drift center clicking!
+                    if (clickableParent != null) {
+                        clickableParent.getBoundsInScreen(parentRect)
+                        val pw = parentRect.width()
+                        val ph = parentRect.height()
+                        if (pw in 18..(wf * 0.94f).toInt() && ph in 18..(hf * 0.24f).toInt()) {
+                            rect.set(parentRect)
+                        }
+                    }
                     val bw = rect.width()
                     val bh = rect.height()
                     val insideScreen = rect.right > 4 && rect.left < w - 4 && rect.bottom > 4 && rect.top < h - 4
-                    val validSize = bw >= 18 && bh >= 18 && !(bw > wf * 0.86f && bh > hf * 0.55f)
+                    val validSize = bw >= 16 && bh >= 16 && !(bw > wf * 0.88f && bh > hf * 0.50f)
                     if (insideScreen && validSize) {
                         val l = (rect.left / wf).coerceIn(0f, 1f)
                         val t = (rect.top / hf).coerceIn(0f, 1f)
@@ -431,7 +958,7 @@ class OmniAccessibilityService : AccessibilityService() {
                                 rx = cx,
                                 ry = cy,
                                 gridCell = cellForPoint(cx, cy, gridCols, gridRows),
-                                clickable = clickable
+                                clickable = effectiveClickable
                             )
                         )
                     }
@@ -442,13 +969,25 @@ class OmniAccessibilityService : AccessibilityService() {
                 walk(child)
             }
         }
-        walk(root)
+        // Scan topmost interactive window first (captures dialogs / sheets cleanly without background leak!)
+        val topLayer = roots.maxOf { it.first }
+        for ((layer, root) in roots) {
+            if (layer == topLayer || raw.size < 4) {
+                walk(root)
+            }
+        }
 
-        // Deduplicate nested wrapper + child pairs: prefer labeled & tighter box
+        // Prioritize clickable & labeled controls before deduplicating and capping!
+        val prioritized = raw.sortedWith(
+            compareByDescending<ScreenMark> { it.clickable }
+                .thenBy { it.label.startsWith("图标") }
+                .thenBy { (it.right - it.left) * (it.bottom - it.top) }
+        )
+
         val deduped = mutableListOf<ScreenMark>()
-        for (m in raw) {
+        for (m in prioritized) {
             val existingIdx = deduped.indexOfFirst {
-                hypot((it.rx - m.rx).toDouble(), (it.ry - m.ry).toDouble()) < 0.025
+                hypot((it.rx - m.rx).toDouble(), (it.ry - m.ry).toDouble()) < 0.024
             }
             if (existingIdx < 0) {
                 deduped.add(m)
@@ -456,15 +995,47 @@ class OmniAccessibilityService : AccessibilityService() {
                 val old = deduped[existingIdx]
                 val oldGeneric = old.label.startsWith("图标")
                 val newGeneric = m.label.startsWith("图标")
-                val oldArea = (old.right - old.left) * (old.bottom - old.top)
-                val newArea = (m.right - m.left) * (m.bottom - m.top)
-                if ((oldGeneric && !newGeneric) || (oldGeneric == newGeneric && newArea < oldArea)) {
+                if ((!old.clickable && m.clickable) || (old.clickable == m.clickable && oldGeneric && !newGeneric)) {
                     deduped[existingIdx] = m
                 }
             }
             if (deduped.size >= maxItems) break
         }
         return deduped
+    }
+
+    /**
+     * Fast Accessibility text & toggle-state fingerprint of the topmost window.
+     * Lets evaluateScreenChange detect subtle updates (Calculator "7"->"78", switch OFF->ON)
+     * with zero false-negative miss alerts!
+     */
+    fun computeAccessibilityTextDigest(): String {
+        val root = allInteractiveRoots()
+            .firstOrNull { it.second.packageName?.toString() != packageName }
+            ?.second ?: return ""
+        val sb = StringBuilder(256)
+        var count = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (count >= 90) return
+            if (node.isVisibleToUser) {
+                val t = node.text?.toString()?.trim().orEmpty()
+                val d = node.contentDescription?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty() || d.isNotEmpty() || node.isCheckable) {
+                    count++
+                    sb.append(t.ifEmpty { d }.take(28))
+                    if (node.isCheckable) sb.append(if (node.isChecked) ":1" else ":0")
+                    if (node.isSelected) sb.append(":S")
+                    if (!node.isEnabled) sb.append(":D")
+                    sb.append('|')
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+        walk(root)
+        return sb.toString()
     }
 
     fun dumpVisibleUiElements(maxItems: Int = 40): JSONArray {
@@ -586,8 +1157,9 @@ class OmniAccessibilityService : AccessibilityService() {
             }
         }
 
+        val a11yDigest = computeAccessibilityTextDigest()
         val marks = if (includeMarks) {
-            buildUnifiedMarks(workBmp, ocrTokens, gridCols, gridRows)
+            buildUnifiedMarks(workBmp, ocrTokens, gridCols, gridRows, origW, origH)
         } else {
             emptyList()
         }
@@ -649,7 +1221,8 @@ class OmniAccessibilityService : AccessibilityService() {
             marks = marks,
             marksJson = marksJson,
             zoomDataUrl = zoomDataUrl,
-            zoomRegion = zoomRegion
+            zoomRegion = zoomRegion,
+            a11yDigest = a11yDigest
         )
     }
 
@@ -915,10 +1488,12 @@ class OmniAccessibilityService : AccessibilityService() {
         bmp: Bitmap,
         ocrTokens: List<OcrToken>,
         gridCols: Int,
-        gridRows: Int
+        gridRows: Int,
+        refW: Int = 0,
+        refH: Int = 0
     ): List<ScreenMark> {
         val raw = mutableListOf<ScreenMark>()
-        val a11y = collectAccessibilityCandidates(36)
+        val a11y = collectAccessibilityCandidates(52, refW, refH)
         raw.addAll(a11y)
 
         // Add OCR spans that aren't already covered by an identical/nearby A11y mark
@@ -958,10 +1533,10 @@ class OmniAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Sort cleanly top-to-bottom (in row bands), then left-to-right, and assign sequential IDs 1..N
+        // Sort cleanly top-to-bottom (in row bands), then left-to-right, and assign sequential IDs 1..N (up to 56 for keypads!)
         val sorted = raw
             .sortedWith(compareBy<ScreenMark> { (it.ry * 16).toInt() }.thenBy { it.rx })
-            .take(44)
+            .take(56)
         return sorted.mapIndexed { index, m -> m.copy(id = index + 1) }
     }
 
@@ -1211,54 +1786,60 @@ class OmniAccessibilityService : AccessibilityService() {
         val cellW = w / cols
         val cellH = h / rows
 
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(62, 56, 189, 248)
-            strokeWidth = 1.0f
-            style = Paint.Style.STROKE
-        }
-        for (c in 1 until cols) {
-            canvas.drawLine(c * cellW, 0f, c * cellW, h, linePaint)
-        }
-        for (r in 1 until rows) {
-            canvas.drawLine(0f, r * cellH, w, r * cellH, linePaint)
-        }
+        // Adaptive SoM 2.0: On native Android apps with >= 6 rich UI marks, suppress the noisy 128-cell
+        // yellow grid so the VLM reads high-contrast #1..#N badges with zero visual clutter!
+        // Keep the full grid on 3D games / SurfaceViews where UI marks are sparse (< 6).
+        val uiMarkCount = marks.count { it.kind == "ui" }
+        val drawDenseGrid = uiMarkCount < 6
+        if (drawDenseGrid) {
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(62, 56, 189, 248)
+                strokeWidth = 1.0f
+                style = Paint.Style.STROKE
+            }
+            for (c in 1 until cols) {
+                canvas.drawLine(c * cellW, 0f, c * cellW, h, linePaint)
+            }
+            for (r in 1 until rows) {
+                canvas.drawLine(0f, r * cellH, w, r * cellH, linePaint)
+            }
 
-        // Subtle semi-transparent cell labels — skipped if a mark overlaps that cell's corner!
-        val textSizePx = (minOf(cellW, cellH) * 0.21f).coerceIn(9f, 12.5f)
-        val cellShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(145, 5, 8, 16)
-            textSize = textSizePx
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-            style = Paint.Style.STROKE
-            strokeWidth = 2.6f
-        }
-        val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(165, 253, 224, 71)
-            textSize = textSizePx
-            typeface = Typeface.MONOSPACE
-            isFakeBoldText = true
-        }
+            val textSizePx = (minOf(cellW, cellH) * 0.21f).coerceIn(9f, 12.5f)
+            val cellShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(145, 5, 8, 16)
+                textSize = textSizePx
+                typeface = Typeface.MONOSPACE
+                isFakeBoldText = true
+                style = Paint.Style.STROKE
+                strokeWidth = 2.6f
+            }
+            val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(165, 253, 224, 71)
+                textSize = textSizePx
+                typeface = Typeface.MONOSPACE
+                isFakeBoldText = true
+            }
 
-        val markRects = marks.map {
-            RectF(it.left * w, it.top * h, it.right * w, it.bottom * h)
-        }
+            val markRects = marks.map {
+                RectF(it.left * w, it.top * h, it.right * w, it.bottom * h)
+            }
 
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                val tag = "${'A' + c}${r + 1}"
-                val x = c * cellW + 3f
-                val y = r * cellH + textSizePx + 1f
-                val tagRect = RectF(x - 1f, r * cellH + 1f, x + textSizePx * 1.7f, y + 2f)
-                val collides = markRects.any { RectF.intersects(it, tagRect) }
-                if (!collides) {
-                    canvas.drawText(tag, x, y, cellShadowPaint)
-                    canvas.drawText(tag, x, y, cellPaint)
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val tag = "${'A' + c}${r + 1}"
+                    val x = c * cellW + 3f
+                    val y = r * cellH + textSizePx + 1f
+                    val tagRect = RectF(x - 1f, r * cellH + 1f, x + textSizePx * 1.7f, y + 2f)
+                    val collides = markRects.any { RectF.intersects(it, tagRect) }
+                    if (!collides) {
+                        canvas.drawText(tag, x, y, cellShadowPaint)
+                        canvas.drawText(tag, x, y, cellPaint)
+                    }
                 }
             }
         }
 
-        // Draw crisp Set-of-Mark (#1..#N) boxes and non-occluding external badge pills
+        // Draw crisp Set-of-Mark (#1..#N) boxes and high-contrast external badge pills
         val uiBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(195, 16, 185, 129) // emerald
             strokeWidth = 1.6f
@@ -1274,16 +1855,16 @@ class OmniAccessibilityService : AccessibilityService() {
             strokeWidth = 2.0f
             style = Paint.Style.STROKE
         }
-        val idTextSize = 11.5f
+        val idTextSize = 13f
         val idTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = idTextSize
             typeface = Typeface.MONOSPACE
             isFakeBoldText = true
         }
-        val uiPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 5, 150, 105) }
-        val ocrPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 180, 83, 9) }
-        val iconPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 225, 29, 72) }
+        val uiPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 5, 122, 85) }
+        val ocrPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 180, 83, 9) }
+        val iconPillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(240, 225, 29, 72) }
 
         val placedPills = mutableListOf<RectF>()
         for (m in marks) {
@@ -1442,37 +2023,49 @@ class OmniAccessibilityService : AccessibilityService() {
             hideFloatingConfirmInternal()
             runCatching {
                 val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                val isHardGuard = req.summary.contains("高危") || req.summary.contains("⚠️")
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(32, 26, 32, 26)
-                    background = GradientDrawable().apply {
-                        setColor(Color.argb(242, 15, 23, 42))
-                        cornerRadius = 32f
-                        setStroke(3, Color.parseColor("#F59E0B"))
+                    setPadding(36, 28, 36, 28)
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.argb(246, 12, 18, 34), Color.argb(246, 6, 10, 20))
+                    ).apply {
+                        cornerRadius = 38f
+                        setStroke(
+                            3,
+                            if (isHardGuard) Color.parseColor("#FB7185") else Color.parseColor("#E5C98B")
+                        )
                     }
                 }
                 card.addView(TextView(this).apply {
-                    text = "OmniLive 操控确认"
-                    textSize = 11.5f
-                    setTextColor(Color.parseColor("#FDE68A"))
+                    text = if (isHardGuard) "OMNILIVE · 高危操作硬护栏" else "OMNILIVE · 操控安全确认"
+                    textSize = 11f
+                    letterSpacing = 0.08f
+                    setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                    setTextColor(if (isHardGuard) Color.parseColor("#FDA4AF") else Color.parseColor("#E5C98B"))
                 })
                 card.addView(TextView(this).apply {
                     text = req.summary
                     textSize = 14.5f
-                    setTextColor(Color.WHITE)
-                    setPadding(0, 8, 0, 14)
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    setPadding(0, 10, 0, 16)
                 })
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                 }
-                fun mkBtn(title: String, bgHex: String, fgHex: String, onClick: () -> Unit): Button {
+                fun mkBtn(title: String, bgHex: String, fgHex: String, strokeHex: String? = null, onClick: () -> Unit): Button {
                     return Button(this).apply {
                         text = title
                         textSize = 12f
+                        isAllCaps = false
+                        isSingleLine = true
+                        setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
                         setTextColor(Color.parseColor(fgHex))
                         background = GradientDrawable().apply {
                             setColor(Color.parseColor(bgHex))
-                            cornerRadius = 20f
+                            cornerRadius = 24f
+                            if (strokeHex != null) setStroke(2, Color.parseColor(strokeHex))
                         }
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                             marginEnd = 10
@@ -1483,9 +2076,11 @@ class OmniAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                row.addView(mkBtn("拒绝", "#4C1D24", "#FDA4AF") { onDecision(false, false) })
-                row.addView(mkBtn("允许本次", "#10B981", "#04130B") { onDecision(true, false) })
-                row.addView(mkBtn("连续自动", "#0EA5E9", "#04130B") { onDecision(true, true) })
+                row.addView(mkBtn("拒绝", "#3B111C", "#FDA4AF", "#881337") { onDecision(false, false) })
+                row.addView(mkBtn("允许本次", "#34D399", "#03160E") { onDecision(true, false) })
+                if (!isHardGuard) {
+                    row.addView(mkBtn("连续自动", "#182235", "#E5C98B", "#665838") { onDecision(true, true) })
+                }
                 card.addView(row)
 
                 val params = WindowManager.LayoutParams(
@@ -1592,11 +2187,18 @@ class OmniAccessibilityService : AccessibilityService() {
             beforeOcr: List<OcrToken>,
             afterOcr: List<OcrToken>,
             fgBefore: String,
-            fgAfter: String
+            fgAfter: String,
+            beforeA11yDigest: String = "",
+            afterA11yDigest: String = ""
         ): ScreenChangeResult {
             val pixelDiff = computeDiffPercent(beforeHash, afterHash)
             if (fgBefore.isNotBlank() && fgAfter.isNotBlank() && fgBefore != fgAfter) {
                 return ScreenChangeResult(true, pixelDiff, 0f, "前台应用已切换($fgBefore -> $fgAfter)")
+            }
+            // Tap Precision 3.0: Detect subtle UI text/state updates (e.g., Calculator "7"->"78", switch OFF->ON)
+            // even when 98% of screen pixels and keypad OCR labels remain identical!
+            if (beforeA11yDigest.isNotBlank() && afterA11yDigest.isNotBlank() && beforeA11yDigest != afterA11yDigest) {
+                return ScreenChangeResult(true, pixelDiff, -1f, "控件文本/状态已更新(像素变化=${"%.1f".format(pixelDiff)}%)")
             }
             val bNorm = beforeOcr.mapNotNull { t ->
                 val s = t.text.trim().lowercase().replace(" ", "")

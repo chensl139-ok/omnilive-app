@@ -1,6 +1,5 @@
 package com.omnilive.app.providers
 
-import android.util.Base64
 import com.omnilive.app.model.ProviderSettings
 import com.omnilive.app.phone.PhoneAgentController
 import kotlinx.coroutines.CoroutineScope
@@ -8,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -16,6 +17,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,12 +26,14 @@ import java.util.concurrent.atomic.AtomicInteger
 class QwenOmniAdapter(
     private val settings: ProviderSettings,
     private val phoneControlEnabled: Boolean,
-    private val listener: LiveAdapterListener
+    private val listener: LiveAdapterListener,
+    httpClient: OkHttpClient? = null
 ) : LiveProviderAdapter {
 
     override val providerId: String = "qwen_omni"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val client = httpClient ?: OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val toolMutex = Mutex()
     @Volatile private var ws: WebSocket? = null
     private val closed = AtomicBoolean(false)
     private val audioSent = AtomicInteger(0)
@@ -56,8 +60,9 @@ class QwenOmniAdapter(
                     put("output_audio_format", "pcm16")
                     put("smooth_output", true)
                     put("turn_detection", JSONObject().put("type", "server_vad").put("threshold", 0.5).put("silence_duration_ms", 800))
-                    if (settings.instructions.isNotBlank()) put("instructions", settings.instructions)
-                    if (phoneControlEnabled) put("tools", PhoneAgentController.openAiToolsJson())
+                    val inst = AgentPromptBuilder.buildInstructions(settings.instructions, phoneControlEnabled)
+                    if (inst.isNotBlank()) put("instructions", inst)
+                    put("tools", PhoneAgentController.openAiToolsJson(includePhoneTools = phoneControlEnabled))
                 }
                 webSocket.send(JSONObject().put("event_id", "ev-${UUID.randomUUID().toString().take(8)}")
                     .put("type", "session.update").put("session", sess).toString())
@@ -104,7 +109,7 @@ class QwenOmniAdapter(
             "response.audio.delta" -> {
                 val d = ev.optString("delta")
                 if (d.isNotEmpty()) {
-                    val pcm = Base64.decode(d, Base64.DEFAULT)
+                    val pcm = Base64.getDecoder().decode(d)
                     listener.onStatusChanged("speaking", "Qwen-Omni 回复中...")
                     listener.onAudioChunk(pcm, 24000, ev.optString("response_id", currentRunId), ev.optString("item_id", currentRunId), UUID.randomUUID().toString().take(8), false)
                 }
@@ -124,14 +129,29 @@ class QwenOmniAdapter(
                 val argsStr = ev.optString("arguments", "{}")
                 if (cid.isNotBlank() && name.isNotBlank()) {
                     scope.launch {
-                        val res = runCatching { listener.onExecuteTool(name, runCatching { JSONObject(argsStr) }.getOrDefault(JSONObject())) }
-                            .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
-                        res.remove("screenshot_data_url")
-                        res.remove("screenshot_caption")
-                        ws?.send(JSONObject().put("type", "conversation.item.create").put(
-                            "item", JSONObject().put("type", "function_call_output").put("call_id", cid).put("output", res.toString())
-                        ).toString())
-                        ws?.send(JSONObject().put("type", "response.create").toString())
+                        toolMutex.withLock {
+                            val res = runCatching { listener.onExecuteTool(name, runCatching { JSONObject(argsStr) }.getOrDefault(JSONObject())) }
+                                .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
+                            val screenshotUrl = res.optString("screenshot_data_url")
+                            res.remove("screenshot_data_url")
+                            res.remove("screenshot_caption")
+                            if (closed.get()) return@withLock
+                            // Phone Agent 3.0 parity: send tool screenshot via Qwen native input_image_buffer.append!
+                            if (screenshotUrl.isNotBlank()) {
+                                if (audioSent.get() == 0) sendAudioPcm16(ByteArray(640))
+                                val b64 = if ("," in screenshotUrl) screenshotUrl.substringAfter(",") else screenshotUrl
+                                ws?.send(
+                                    JSONObject().put("event_id", "timg-${UUID.randomUUID().toString().take(8)}")
+                                        .put("type", "input_image_buffer.append")
+                                        .put("image", b64).toString()
+                                )
+                                listener.onDebugLog("out", "tool.screenshot", "appended image buffer for $name")
+                            }
+                            ws?.send(JSONObject().put("type", "conversation.item.create").put(
+                                "item", JSONObject().put("type", "function_call_output").put("call_id", cid).put("output", res.toString())
+                            ).toString())
+                            ws?.send(JSONObject().put("type", "response.create").toString())
+                        }
                     }
                 }
             }
@@ -148,14 +168,14 @@ class QwenOmniAdapter(
         audioSent.incrementAndGet()
         ws?.send(JSONObject().put("event_id", "aud-${UUID.randomUUID().toString().take(8)}")
             .put("type", "input_audio_buffer.append")
-            .put("audio", Base64.encodeToString(pcm16k, Base64.NO_WRAP)).toString())
+            .put("audio", Base64.getEncoder().encodeToString(pcm16k)).toString())
     }
 
     override fun sendVideoJpeg(jpegBytes: ByteArray) {
         if (closed.get() || jpegBytes.isEmpty() || audioSent.get() == 0) return
         ws?.send(JSONObject().put("event_id", "img-${UUID.randomUUID().toString().take(8)}")
             .put("type", "input_image_buffer.append")
-            .put("image", Base64.encodeToString(jpegBytes, Base64.NO_WRAP)).toString())
+            .put("image", Base64.getEncoder().encodeToString(jpegBytes)).toString())
     }
 
     override fun sendImageSnapshot(dataUrl: String, prompt: String) {

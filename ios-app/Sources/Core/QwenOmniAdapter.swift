@@ -52,8 +52,9 @@ public final class QwenOmniAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
             "smooth_output": true,
             "turn_detection": ["type": "server_vad", "threshold": 0.5, "silence_duration_ms": 800]
         ]
-        if !settings.instructions.isEmpty { sessObj["instructions"] = settings.instructions }
-        if phoneControlEnabled { sessObj["tools"] = IosPhoneToolCatalog.openAiToolsJson() }
+        let inst = AgentPromptBuilder.buildInstructions(baseInstructions: settings.instructions, phoneControlEnabled: phoneControlEnabled)
+        if !inst.isEmpty { sessObj["instructions"] = inst }
+        sessObj["tools"] = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: phoneControlEnabled)
         sendJson(["event_id": "ev-\(UUID().uuidString.prefix(8))", "type": "session.update", "session": sessObj])
 
         delegate?.onSessionReady(SessionReadyInfo(
@@ -117,7 +118,13 @@ public final class QwenOmniAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
             if !cid.isEmpty && !name.isEmpty {
                 Task {
                     let args = (rawArgs.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-                    let res = await (self.delegate?.executePhoneTool(name: name, args: args) ?? ["ok": false])
+                    var res = await (self.delegate?.executePhoneTool(name: name, args: args) ?? ["ok": false])
+                    if let shot = res.removeValue(forKey: "screenshot_data_url") as? String, !shot.isEmpty {
+                        if self.audioChunksSent == 0 { self.sendAudioPcm16(Data(count: 640)) }
+                        let b64 = shot.contains(",") ? String(shot.split(separator: ",", maxSplits: 1)[1]) : shot
+                        self.sendJson(["event_id": "timg-\(UUID().uuidString.prefix(8))", "type": "input_image_buffer.append", "image": b64])
+                    }
+                    res.removeValue(forKey: "screenshot_caption")
                     let outStr = (try? JSONSerialization.data(withJSONObject: res)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                     self.sendJson(["type": "conversation.item.create", "item": ["type": "function_call_output", "call_id": cid, "output": outStr]])
                     self.sendJson(["type": "response.create"])

@@ -161,35 +161,27 @@ public struct ContentView: View {
     }
 
     private var statusHeader: some View {
-        VStack(spacing: 5) {
-            Text(vm.statusText)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(OmniTheme.textPlatinum)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(OmniTheme.surfaceGlass.opacity(0.90))
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(OmniTheme.borderHairline, lineWidth: 1))
+        VStack(spacing: 4) {
+            Text(vm.callState == "idle" ? "轻点极光球，或直接说出指令" : vm.statusText)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(vm.callState == "idle" ? OmniTheme.textMuted : OmniTheme.textPlatinum)
+                .lineLimit(1)
 
-            HStack(spacing: 8) {
-                if vm.callState == "live" {
+            if vm.callState == "live" {
+                HStack(spacing: 8) {
                     Text("\(timerText) · \(vm.audioEngine.routeLabel)")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(OmniTheme.textMuted)
-                } else {
-                    Text("Obsidian v3.1 · 离线交互白板 · 圈画提问 · 零内置密钥")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(OmniTheme.textMuted)
-                }
-                if !vm.activeVisionBadge.isEmpty {
-                    Text(vm.activeVisionBadge)
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundColor(OmniTheme.emerald)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 2.5)
-                        .background(OmniTheme.surfaceGlass.opacity(0.92))
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(OmniTheme.emerald.opacity(0.55), lineWidth: 1))
+                        .foregroundColor(OmniTheme.textDim)
+                    if !vm.activeVisionBadge.isEmpty {
+                        Text(vm.activeVisionBadge)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(OmniTheme.emerald)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 2)
+                            .background(OmniTheme.surfaceGlass.opacity(0.92))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(OmniTheme.emerald.opacity(0.55), lineWidth: 1))
+                    }
                 }
             }
         }
@@ -207,13 +199,13 @@ public struct ContentView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Button { showProviders = true } label: {
                 HStack(spacing: 8) {
-                    Circle().fill(Color(hex: vm.activeSpec.accentHex)).frame(width: 8, height: 8)
+                    Circle().fill(Color(hex: vm.activeSpec.accentHex)).frame(width: 7, height: 7)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(vm.activeSpec.name).font(.system(size: 13, weight: .bold)).foregroundColor(OmniTheme.textPlatinum)
-                        Text(vm.activeSettings.model).font(.system(size: 9.5, weight: .medium)).foregroundColor(OmniTheme.goldChampagne).lineLimit(1)
+                        Text(vm.activeSpec.name).font(.system(size: 12.5, weight: .bold)).foregroundColor(OmniTheme.textPlatinum)
+                        Text(vm.activeSettings.model).font(.system(size: 9, weight: .medium)).foregroundColor(OmniTheme.goldChampagne).lineLimit(1)
                     }
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundColor(OmniTheme.textMuted)
                 }
@@ -224,14 +216,24 @@ public struct ContentView: View {
                 .overlay(Capsule().stroke(OmniTheme.borderHairline, lineWidth: 1))
             }
             Spacer()
-            topIconButton("checkmark.shield", color: OmniTheme.goldChampagne) { showSetupWizard = true }
-            topIconButton("clock.arrow.circlepath", color: OmniTheme.textPlatinum) { showHistory = true }
             topIconButton("iphone.radiowaves.left.and.right", color: vm.configStore.phoneControlEnabled ? OmniTheme.emerald : OmniTheme.textMuted) { showPhoneControl = true }
-            topIconButton("terminal", color: OmniTheme.textPlatinum) { showDebug = true }
-            topIconButton("gearshape", color: OmniTheme.textPlatinum) { showSettings = true }
+            Menu {
+                Button { showSettings = true } label: { Label("模型与密钥设置", systemImage: "gearshape") }
+                Button { showSetupWizard = true } label: { Label("环境就绪检查", systemImage: "checkmark.shield") }
+                Button { showHistory = true } label: { Label("会话历史记录", systemImage: "clock.arrow.circlepath") }
+                Button { showDebug = true } label: { Label("实时协议日志", systemImage: "terminal") }
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundColor(OmniTheme.textPlatinum)
+                    .frame(width: 38, height: 38)
+                    .background(OmniTheme.surfaceGlass.opacity(0.92))
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(OmniTheme.borderHairline, lineWidth: 1))
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
     }
 
     private func topIconButton(_ systemName: String, color: Color, action: @escaping () -> Void) -> some View {
@@ -247,62 +249,49 @@ public struct ContentView: View {
     }
 
     private var quickLaunchpad: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 10) {
-                if !vm.activeSettings.isConfigured {
-                    Button { showSettings = true } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "key.fill")
-                            Text("配置 \(vm.activeSpec.name) API Key（仅保存在本机）")
-                        }
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(OmniTheme.bgObsidian)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(OmniTheme.goldGradient)
-                        .clipShape(Capsule())
+        VStack(spacing: 10) {
+            Spacer(minLength: 4)
+            if !vm.activeSettings.isConfigured {
+                Button { showSettings = true } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "key.fill")
+                        Text("配置 \(vm.activeSpec.name) API Key（仅保存在本机）")
                     }
-                } else {
-                    HStack(alignment: .bottom) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("QUICK SCENES")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .tracking(1.6)
-                                .foregroundColor(OmniTheme.goldChampagne)
-                            Text("快捷场景 · 长按卡片可自定义")
-                                .font(.system(size: 11.5))
-                                .foregroundColor(OmniTheme.textMuted)
-                        }
-                        Spacer()
-                        Button("+ 自定义") { showNewPresetSheet = true }
-                            .buttonStyle(OmniPillStyle(accent: OmniTheme.goldChampagne))
-                    }
-                    .padding(.horizontal, 2)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(OmniTheme.bgObsidian)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(OmniTheme.goldGradient)
+                    .clipShape(Capsule())
                 }
+            } else {
+                HStack {
+                    Text("快捷场景")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(OmniTheme.textDim)
+                    Spacer()
+                    Button("+ 自定义") { showNewPresetSheet = true }
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(OmniTheme.goldChampagne)
+                }
+                .padding(.horizontal, 4)
+            }
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(vm.presetStore.presets) { preset in
-                        presetCard(preset)
-                    }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(vm.presetStore.presets.prefix(4)) { preset in
+                    presetCard(preset)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
         .frame(maxHeight: .infinity)
     }
 
     private func presetCard(_ preset: QuickPreset) -> some View {
         let visual = OmniTheme.visualSpec(for: preset)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                OmniIconSquircle(symbol: visual.symbol, accent: visual.accent, size: 30)
-                Spacer()
-                Text("\(visual.tag) ↗")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundColor(visual.accent)
-            }
+            OmniIconSquircle(symbol: visual.symbol, accent: visual.accent, size: 30)
             Text(preset.title)
                 .font(.system(size: 13.5, weight: .bold))
                 .foregroundColor(OmniTheme.textPlatinum)
@@ -320,7 +309,7 @@ public struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(visual.accent.opacity(0.24), lineWidth: 1)
+                .stroke(OmniTheme.borderHairline, lineWidth: 1)
         )
         .onTapGesture { vm.runPreset(preset) { showPhoneControl = true } }
         .onLongPressGesture { editingPreset = preset }
@@ -358,18 +347,25 @@ public struct ContentView: View {
     private func transcriptRow(_ item: TranscriptItem) -> some View {
         HStack {
             if item.role == "user" { Spacer(minLength: 40) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(roleHeader(item))
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundColor(roleColor(item))
-                Text(item.text)
-                    .font(.system(size: item.role == "action" ? 13.5 : 14.5))
-                    .foregroundColor(OmniTheme.textPlatinum)
-                if item.role == "action" && !item.detail.isEmpty {
-                    Text(item.detail)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(OmniTheme.textMuted)
+            HStack(spacing: 10) {
+                if item.role == "action" {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(roleColor(item))
+                        .frame(width: 3)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(roleHeader(item))
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundColor(roleColor(item))
+                    Text(item.text)
+                        .font(.system(size: item.role == "action" ? 13.5 : 14.5))
+                        .foregroundColor(OmniTheme.textPlatinum)
+                    if item.role == "action" && !item.detail.isEmpty {
+                        Text(item.detail)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(OmniTheme.textMuted)
+                    }
                 }
             }
             .padding(.horizontal, 14)
@@ -393,7 +389,7 @@ public struct ContentView: View {
         switch item.role {
         case "user": return "YOU  ·  \(item.timeLabel)"
         case "action":
-            let tag = item.status == "done" ? "AGENT · 已执行" : (item.status == "running" ? "AGENT · 执行中" : "AGENT · 未命中")
+            let tag = item.status == "done" ? "AGENT ✓ 已验证" : (item.status == "running" ? "AGENT ⚡ 执行中" : "AGENT ! 需修正")
             return "\(tag)  ·  \(item.timeLabel)"
         default:
             return item.isFinal ? "OMNILIVE  ·  \(item.timeLabel)" : "OMNILIVE  ·  回复中..."
@@ -495,34 +491,58 @@ public struct ContentView: View {
     }
 
     private var textComposerBar: some View {
-        HStack(spacing: 8) {
-            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .foregroundColor(OmniTheme.goldChampagne)
-                    .padding(.leading, 10)
+        VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    liveQuickCmdChip("白板讲欧拉公式", accent: OmniTheme.goldChampagne, prompt: "请调用 stage_show_board 用 LaTeX 公式和 Mermaid 流程图讲一下欧拉公式")
+                    liveQuickCmdChip("查设备状态", accent: OmniTheme.emerald, prompt: "帮我查一下 iPhone 电量、系统版本和当前音频路由")
+                    liveQuickCmdChip("打开备忘录", accent: OmniTheme.textSilver, prompt: "帮我打开备忘录")
+                    liveQuickCmdChip("决策卡演示", accent: OmniTheme.sapphire, prompt: "请调用 stage_prompt_user 给我出 3 个周末放松方案让我选")
+                }
+                .padding(.horizontal, 14)
             }
-            TextField("输入文字发给 AI，或点左侧相册发图...", text: $textDraft)
-                .textFieldStyle(.plain)
-                .foregroundColor(OmniTheme.textPlatinum)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 9)
-            Button("发送") {
-                let t = textDraft
-                textDraft = ""
-                vm.sendText(t)
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .foregroundColor(OmniTheme.goldChampagne)
+                        .padding(.leading, 10)
+                }
+                TextField("输入文字发给 AI，或点左侧相册发图...", text: $textDraft)
+                    .textFieldStyle(.plain)
+                    .foregroundColor(OmniTheme.textPlatinum)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 9)
+                Button("发送") {
+                    let t = textDraft
+                    textDraft = ""
+                    vm.sendText(t)
+                }
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(OmniTheme.bgObsidian)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 8)
+                .background(OmniTheme.goldGradient)
+                .clipShape(Capsule())
             }
-            .font(.system(size: 13, weight: .bold))
-            .foregroundColor(OmniTheme.bgObsidian)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 8)
-            .background(OmniTheme.goldGradient)
+            .padding(4)
+            .background(OmniTheme.surfaceGlass.opacity(0.95))
             .clipShape(Capsule())
+            .overlay(Capsule().stroke(OmniTheme.borderHairline, lineWidth: 1))
+            .padding(.horizontal, 14)
         }
-        .padding(4)
-        .background(OmniTheme.surfaceGlass.opacity(0.95))
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(OmniTheme.borderHairline, lineWidth: 1))
-        .padding(.horizontal, 14)
+    }
+
+    private func liveQuickCmdChip(_ title: String, accent: Color, prompt: String) -> some View {
+        Button { vm.sendText(prompt) } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(accent)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(OmniTheme.surfaceGlass.opacity(0.92))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(accent.opacity(0.32), lineWidth: 1))
+        }
     }
 
     private func confirmCard(_ req: PhoneConfirmRequest) -> some View {
@@ -554,49 +574,99 @@ public struct ContentView: View {
     private var floatingBottomDock: some View {
         let isLive = vm.callState == "live"
         let isIdle = vm.callState == "idle"
-        return HStack(spacing: 6) {
-            dockButton(icon: vm.audioEngine.isMuted ? "mic.slash.fill" : "mic.fill", label: vm.audioEngine.isMuted ? "已静音" : "麦克风", active: !vm.audioEngine.isMuted && isLive, enabled: isLive) {
-                vm.toggleMic()
-            }
-            dockButton(icon: "video.fill", label: vm.cameraEngine.isActive ? "关镜头" : "实时视觉", active: vm.cameraEngine.isActive, enabled: isLive) {
-                vm.toggleCamera()
-            }
-            Button { if isIdle { vm.startCall() } else { vm.hangUp() } } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: isIdle ? "phone.fill" : "phone.down.fill").font(.system(size: 20, weight: .bold))
-                    Text(isIdle ? "通话" : "挂断").font(.system(size: 10.5, weight: .bold))
+        return Group {
+            if isIdle {
+                HStack(spacing: 14) {
+                    Button { showHistory = true } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(OmniTheme.textPlatinum)
+                            .frame(width: 46, height: 46)
+                            .background(OmniTheme.surfaceGlass.opacity(0.92))
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(OmniTheme.borderHairline, lineWidth: 1))
+                    }
+                    Button { vm.startCall() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "phone.fill").font(.system(size: 16, weight: .bold))
+                            Text("开始对话").font(.system(size: 14.5, weight: .bold))
+                        }
+                        .foregroundColor(Color(hex: 0x04130B))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(hex: 0x5EEAD4), Color(hex: 0x10B981), Color(hex: 0x047857)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.32), lineWidth: 1))
+                        .shadow(color: OmniTheme.emerald.opacity(0.40), radius: 14)
+                    }
+                    Button {
+                        vm.showTextComposer = true
+                        vm.startCall()
+                    } label: {
+                        Image(systemName: "keyboard")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(OmniTheme.textPlatinum)
+                            .frame(width: 46, height: 46)
+                            .background(OmniTheme.surfaceGlass.opacity(0.92))
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(OmniTheme.borderHairline, lineWidth: 1))
+                    }
                 }
-                .foregroundColor(isIdle ? Color(hex: 0x04130B) : .white)
-                .frame(width: 68, height: 68)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+                .padding(.top, 4)
+            } else {
+                HStack(spacing: 6) {
+                    dockButton(icon: vm.audioEngine.isMuted ? "mic.slash.fill" : "mic.fill", label: vm.audioEngine.isMuted ? "已静音" : "麦克风", active: !vm.audioEngine.isMuted && isLive, enabled: isLive) {
+                        vm.toggleMic()
+                    }
+                    dockButton(icon: "video.fill", label: vm.cameraEngine.isActive ? "关镜头" : "实时视觉", active: vm.cameraEngine.isActive, enabled: isLive) {
+                        vm.toggleCamera()
+                    }
+                    Button { vm.hangUp() } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "phone.down.fill").font(.system(size: 20, weight: .bold))
+                            Text("挂断").font(.system(size: 10.5, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(width: 68, height: 68)
+                        .background(
+                            LinearGradient(
+                                colors: [OmniTheme.crimson, Color(hex: 0xBE123C)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1.2))
+                        .shadow(color: OmniTheme.crimson.opacity(0.45), radius: 14)
+                    }
+                    .padding(.horizontal, 4)
+                    dockButton(icon: "stop.fill", label: "打断", active: false, enabled: isLive) { vm.manualInterrupt() }
+                    dockButton(icon: "keyboard", label: "键盘", active: vm.showTextComposer && isLive, enabled: isLive) { vm.showTextComposer.toggle() }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
                 .background(
-                    LinearGradient(
-                        colors: isIdle ? [Color(hex: 0x5EEAD4), Color(hex: 0x10B981), Color(hex: 0x047857)] : [OmniTheme.crimson, Color(hex: 0xBE123C)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .fill(OmniTheme.obsidianCardGradient)
                 )
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1.2))
-                .shadow(color: (isIdle ? OmniTheme.emerald : OmniTheme.crimson).opacity(0.45), radius: 14)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+                .padding(.top, 2)
             }
-            .padding(.horizontal, 4)
-            dockButton(icon: "stop.fill", label: "打断", active: false, enabled: isLive) { vm.manualInterrupt() }
-            dockButton(icon: "keyboard", label: "键盘", active: vm.showTextComposer && isLive, enabled: isLive) { vm.showTextComposer.toggle() }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(OmniTheme.obsidianCardGradient)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 12)
-        .padding(.top, 2)
     }
 
     private func dockButton(icon: String, label: String, active: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {

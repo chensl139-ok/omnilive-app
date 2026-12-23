@@ -29,22 +29,20 @@
         android:fitsSystemWindows="true"
         android:orientation="vertical">
 
-        <!-- Luxury Top Header Bar -->
+        <!-- Minimalist 3-Element Top Bar: Provider Pill + Phone Agent + Settings -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:paddingTop="10dp"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="12dp"
             android:paddingBottom="6dp">
 
-            <!-- Obsidian Titanium Provider Capsule -->
             <LinearLayout
                 android:id="@+id/btnProviderPicker"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
                 android:background="@drawable/bg_pill"
                 android:clickable="true"
                 android:focusable="true"
@@ -54,14 +52,14 @@
 
                 <View
                     android:id="@+id/providerDot"
-                    android:layout_width="8dp"
-                    android:layout_height="8dp" />
+                    android:layout_width="7dp"
+                    android:layout_height="7dp" />
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="9dp"
-                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="6dp"
                     android:orientation="vertical">
 
                     <TextView
@@ -72,7 +70,7 @@
                         android:maxLines="1"
                         android:text="MOSS-Live"
                         android:textColor="@color/text_primary"
-                        android:textSize="13sp"
+                        android:textSize="12.5sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -80,124 +78,103 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
-                        android:letterSpacing="0.04"
+                        android:letterSpacing="0.03"
                         android:maxLines="1"
                         android:text="moss-live-1.1"
                         android:textColor="@color/accent_gold"
-                        android:textSize="9.5sp" />
+                        android:textSize="9sp" />
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
+                    android:layout_width="13dp"
+                    android:layout_height="13dp"
                     android:contentDescription="@null"
                     android:src="@drawable/ic_chevron_down" />
             </LinearLayout>
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnSetupWizard"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:contentDescription="环境就绪"
-                android:drawableStart="@drawable/ic_shield_check"
-                android:minWidth="0dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp" />
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnHistory"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:contentDescription="会话历史"
-                android:drawableStart="@drawable/ic_history"
-                android:minWidth="0dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp" />
-
-            <androidx.appcompat.widget.AppCompatButton
+            <!-- Phone Agent Center (with live emerald/gold readiness dot) -->
+            <FrameLayout
                 android:id="@+id/btnPhoneControl"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_pill"
-                android:drawableStart="@drawable/ic_phone_agent"
-                android:drawablePadding="5dp"
-                android:minWidth="0dp"
-                android:paddingHorizontal="10dp"
-                android:text="操控"
-                android:textColor="@color/accent_emerald"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnDebugLogs"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
-                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
-                android:contentDescription="实时日志"
-                android:drawableStart="@drawable/ic_logs"
-                android:minWidth="0dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp" />
+                android:clickable="true"
+                android:contentDescription="AI 手机操控与安全中心"
+                android:focusable="true">
 
+                <ImageView
+                    android:id="@+id/ivPhoneAgentIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_phone_agent" />
+
+                <View
+                    android:id="@+id/phoneReadyDot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginEnd="6dp" />
+            </FrameLayout>
+
+            <!-- Settings & Utilities Hub (Setup Wizard / History / Logs inside) -->
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnSettings"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/bg_pill"
-                android:contentDescription="设置"
+                android:contentDescription="设置与工具"
                 android:drawableStart="@drawable/ic_settings"
                 android:minWidth="0dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp" />
         </LinearLayout>
 
-        <!-- Status & Live Telemetry Header -->
+        <!-- Minimal Editorial Status Line -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingTop="4dp"
+            android:paddingHorizontal="20dp"
+            android:paddingTop="6dp"
             android:paddingBottom="2dp">
 
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill"
-                android:paddingHorizontal="16dp"
-                android:paddingVertical="6dp"
-                android:text="准备就绪 · 轻点极光球或下方通话键"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp" />
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="轻点极光球，或直接说出指令"
+                android:textColor="@color/text_secondary"
+                android:textSize="12.5sp" />
 
             <LinearLayout
+                android:id="@+id/liveMetaRow"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <TextView
                     android:id="@+id/tvSubMeta"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:letterSpacing="0.02"
-                    android:text="Obsidian v3.1 · 灵动胶囊 · 圈画提问 · 交互白板 · 精准操控"
-                    android:textColor="@color/text_secondary"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.03"
+                    android:textColor="@color/text_dim"
                     android:textSize="10.5sp" />
 
                 <TextView
@@ -207,10 +184,10 @@
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_vision_pill"
                     android:paddingHorizontal="9dp"
-                    android:paddingVertical="2.5dp"
+                    android:paddingVertical="2dp"
                     android:text="● 实时视觉 8fps"
                     android:textColor="@color/accent_emerald"
-                    android:textSize="10.5sp"
+                    android:textSize="10sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
@@ -225,7 +202,7 @@
             android:layout_marginBottom="2dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
+            android:paddingHorizontal="16dp"
             android:visibility="gone">
 
             <TextView
@@ -284,90 +261,71 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Volumetric Liquid Aurora Plasma Glass Orb -->
+        <!-- Centerpiece Volumetric Liquid Aurora Plasma Glass Orb -->
         <com.omnilive.app.ui.VoiceOrbView
             android:id="@+id/voiceOrb"
-            android:layout_width="168dp"
-            android:layout_height="168dp"
+            android:layout_width="176dp"
+            android:layout_height="176dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginVertical="2dp"
+            android:layout_marginTop="42dp"
+            android:layout_marginBottom="10dp"
             android:clickable="true"
             android:focusable="true" />
 
-        <!-- MUTUALLY EXCLUSIVE CENTER STAGE: Editorial Bento Launchpad OR Transcript Stream -->
+        <!-- MUTUALLY EXCLUSIVE CENTER STAGE: Minimal 2x2 Launchpad OR Live Transcript Stream -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <!-- Stage A: Editorial Obsidian Bento Launchpad -->
-            <ScrollView
+            <!-- Stage A: Calm Minimalist 2x2 Quick Scenes (Top 4 only, bottom-aligned for thumb reach!) -->
+            <LinearLayout
                 android:id="@+id/launchpadStage"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:paddingHorizontal="14dp"
-                android:paddingTop="4dp"
-                android:paddingBottom="10dp"
-                android:scrollbars="none">
+                android:gravity="bottom"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingBottom="10dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical">
+                    android:layout_marginBottom="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="4dp">
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
+                    <TextView
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="4dp">
+                        android:layout_weight="1"
+                        android:letterSpacing="0.06"
+                        android:text="快捷场景"
+                        android:textColor="@color/text_dim"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
 
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:letterSpacing="0.14"
-                                android:text="QUICK SCENES"
-                                android:textColor="@color/accent_gold"
-                                android:textSize="9.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="快捷场景 · 长按卡片可自定义"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.AppCompatButton
-                            android:id="@+id/btnAddPreset"
-                            style="?android:attr/borderlessButtonStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="30dp"
-                            android:background="@drawable/bg_pill"
-                            android:minWidth="0dp"
-                            android:paddingHorizontal="12dp"
-                            android:text="+ 自定义"
-                            android:textColor="@color/accent_gold"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/presetGridContainer"
-                        android:layout_width="match_parent"
+                    <TextView
+                        android:id="@+id/btnAllPresets"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="4dp"
+                        android:text="全部场景 ▸"
+                        android:textColor="@color/accent_gold"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
-            </ScrollView>
+
+                <LinearLayout
+                    android:id="@+id/presetGridContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
 
             <!-- Stage B: Live Editorial Subtitles & Inline AI Action Timeline -->
             <LinearLayout
@@ -383,7 +341,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="14dp"
+                    android:paddingHorizontal="16dp"
                     android:paddingBottom="6dp"
                     android:visibility="gone">
 
@@ -395,7 +353,7 @@
                         android:background="@drawable/bg_pill"
                         android:minWidth="0dp"
                         android:paddingHorizontal="12dp"
-                        android:text="← 快捷场景"
+                        android:text="← 返回首页"
                         android:textColor="@color/text_primary"
                         android:textSize="11sp" />
 
@@ -418,13 +376,70 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Live Phone Agent 3.0 Mission-Control Strip -->
+                <LinearLayout
+                    android:id="@+id/agentLiveBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/bg_card"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="11dp"
+                    android:paddingVertical="7dp"
+                    android:visibility="gone">
+
+                    <View
+                        android:id="@+id/agentLiveDot"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp" />
+
+                    <TextView
+                        android:id="@+id/tvAgentLiveStep"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="7dp"
+                        android:fontFamily="monospace"
+                        android:text="STEP 01"
+                        android:textColor="@color/accent_gold"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvAgentLiveText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnAgentLiveStop"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingHorizontal="9dp"
+                        android:paddingVertical="3dp"
+                        android:text="急停"
+                        android:textColor="@color/accent_rose"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rvTranscripts"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="14dp"
+                    android:paddingHorizontal="16dp"
                     android:paddingVertical="4dp" />
             </LinearLayout>
         </FrameLayout>
@@ -434,7 +449,7 @@
             android:id="@+id/tvStageBoardMiniBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="14dp"
+            android:layout_marginHorizontal="16dp"
             android:layout_marginBottom="6dp"
             android:background="@drawable/bg_vision_pill"
             android:clickable="true"
@@ -448,12 +463,12 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
-        <!-- Action / Usage Banner -->
+        <!-- Usage / Error Banner -->
         <TextView
             android:id="@+id/tvBanner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="14dp"
+            android:layout_marginHorizontal="16dp"
             android:layout_marginBottom="6dp"
             android:background="@drawable/bg_card"
             android:gravity="center"
@@ -468,7 +483,7 @@
             android:id="@+id/confirmCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="14dp"
+            android:layout_marginHorizontal="16dp"
             android:layout_marginBottom="8dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
@@ -534,7 +549,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Sleek Vector In-Call Action Pill Strip (Zero Emoji Clutter!) -->
+        <!-- In-Call Vector Action Strip (hidden while typing to maximize transcript view) -->
         <HorizontalScrollView
             android:id="@+id/liveExtraStrip"
             android:layout_width="match_parent"
@@ -548,7 +563,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="14dp">
+                android:paddingHorizontal="16dp">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnAudioRoute"
@@ -657,12 +672,30 @@
             </LinearLayout>
         </HorizontalScrollView>
 
+        <!-- In-Call One-Tap Live Agent Command Chips (appears with Text Composer) -->
+        <HorizontalScrollView
+            android:id="@+id/liveQuickCommandsStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="6dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/liveQuickCommandsContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="16dp" />
+        </HorizontalScrollView>
+
         <!-- Collapsible Text & Gallery Photo Composer -->
         <LinearLayout
             android:id="@+id/textComposer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="14dp"
+            android:layout_marginHorizontal="16dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_pill"
             android:gravity="center_vertical"
@@ -691,7 +724,7 @@
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:background="@null"
-                android:hint="输入文字发给 AI，或点左侧相册发图..."
+                android:hint="输入指令或问题发给 AI..."
                 android:imeOptions="actionSend"
                 android:inputType="text"
                 android:textColor="@color/text_primary"
@@ -712,8 +745,74 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Floating Frosted Obsidian Capsule Bottom Dock -->
+        <!-- State-Adaptive Bottom Dock A: Serene Minimalist Idle Bar (Zero dimmed/disabled clutter!) -->
         <LinearLayout
+            android:id="@+id/idleDock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="24dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="18dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnIdleHistory"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="历史记录"
+                android:drawableStart="@drawable/ic_history"
+                android:minWidth="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
+
+            <LinearLayout
+                android:id="@+id/btnIdleCall"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginHorizontal="14dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_call_start_pill"
+                android:clickable="true"
+                android:elevation="10dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_call" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="开始对话"
+                    android:textColor="#04130B"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnIdleKeyboard"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="文字对话"
+                android:drawableStart="@drawable/ic_keyboard"
+                android:minWidth="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
+        </LinearLayout>
+
+        <!-- State-Adaptive Bottom Dock B: Full 5-Control In-Call Frosted Capsule Dock -->
+        <LinearLayout
+            android:id="@+id/liveDock"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="14dp"
@@ -724,7 +823,8 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="8dp"
-            android:paddingVertical="7dp">
+            android:paddingVertical="7dp"
+            android:visibility="gone">
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnMic"
@@ -735,7 +835,6 @@
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_mic"
                 android:drawablePadding="2dp"
-                android:enabled="false"
                 android:paddingTop="8dp"
                 android:paddingBottom="5dp"
                 android:text="麦克风"
@@ -752,7 +851,6 @@
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_camera"
                 android:drawablePadding="2dp"
-                android:enabled="false"
                 android:paddingTop="8dp"
                 android:paddingBottom="5dp"
                 android:text="实时视觉"
@@ -765,14 +863,14 @@
                 android:layout_width="68dp"
                 android:layout_height="68dp"
                 android:layout_marginHorizontal="8dp"
-                android:background="@drawable/bg_call_start"
-                android:drawableTop="@drawable/ic_call"
+                android:background="@drawable/bg_call_end"
+                android:drawableTop="@drawable/ic_call_end"
                 android:drawablePadding="1dp"
                 android:elevation="10dp"
                 android:paddingTop="12dp"
                 android:paddingBottom="7dp"
-                android:text="通话"
-                android:textColor="#04130B"
+                android:text="挂断"
+                android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -786,7 +884,6 @@
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_stop"
                 android:drawablePadding="2dp"
-                android:enabled="false"
                 android:paddingTop="8dp"
                 android:paddingBottom="5dp"
                 android:text="打断"
@@ -802,7 +899,6 @@
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_keyboard"
                 android:drawablePadding="2dp"
-                android:enabled="false"
                 android:paddingTop="8dp"
                 android:paddingBottom="5dp"
                 android:text="键盘"

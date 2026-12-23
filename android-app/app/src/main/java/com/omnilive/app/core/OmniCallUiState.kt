@@ -40,8 +40,8 @@ data class OmniCallUiState(
     val phoneControlEnabled: Boolean = true,
     val callPhase: CallPhase = CallPhase.IDLE,
     val orbState: String = "idle",
-    val statusText: String = "准备就绪 · 轻点极光球或下方通话键",
-    val subMetaText: String = "Obsidian v3.1 · 灵动胶囊 · 圈画提问 · 交互白板 · 精准操控",
+    val statusText: String = "轻点极光球，或直接说出指令",
+    val subMetaText: String = "Phone Agent 3.0 · 确定性杀后台 · 交互白板 · 精准操控",
     val bannerText: String? = null,
     val micMuted: Boolean = false,
     val audioRouteLabel: String = "扬声器",
@@ -57,7 +57,11 @@ data class OmniCallUiState(
     val activeConfirm: PhoneConfirmRequest? = null,
     val callStartMs: Long = 0L,
     val lastAudioUsageSec: Double = 0.0,
-    val lastVideoUsageSec: Double = 0.0
+    val lastVideoUsageSec: Double = 0.0,
+    val activeAgentRunning: Boolean = false,
+    val activeAgentStepCount: Int = 0,
+    val activeAgentSummary: String = "",
+    val activeAgentStatus: String = ""
 ) {
     val isIdle: Boolean get() = callPhase == CallPhase.IDLE
     val isLive: Boolean get() = callPhase == CallPhase.LIVE
@@ -67,12 +71,13 @@ data class OmniCallUiState(
     val showTranscriptTopBar: Boolean get() = showTranscripts && isIdle && transcripts.isNotEmpty()
     val showStageBoardMiniBar: Boolean get() = stageBoard.hasContent() && stageBoard.isVisible && stageBoard.isMinimized
     val showVisionBadge: Boolean get() = isScreenShareActive && visionStatsBadge.isNotBlank()
+    val showAgentLiveBar: Boolean get() = isLive && activeAgentSummary.isNotBlank()
 
     val orbSizeDp: Int
         get() = when {
-            isCameraActive -> 86
-            showTranscripts -> 114
-            else -> 168
+            isCameraActive -> 80
+            showTranscripts -> 100
+            else -> 172
         }
 
     val hudStatusDotHex: Int

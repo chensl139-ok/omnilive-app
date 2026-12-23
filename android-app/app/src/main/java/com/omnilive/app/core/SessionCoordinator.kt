@@ -79,7 +79,11 @@ class SessionCoordinator(
                 activeConfirm = null,
                 callStartMs = 0L,
                 lastAudioUsageSec = 0.0,
-                lastVideoUsageSec = 0.0
+                lastVideoUsageSec = 0.0,
+                activeAgentRunning = false,
+                activeAgentStepCount = 0,
+                activeAgentSummary = "",
+                activeAgentStatus = ""
             )
         }
     }
@@ -155,7 +159,11 @@ class SessionCoordinator(
                 stageBoard = it.stageBoard.withClosed(),
                 showingTranscriptStage = keepTranscripts,
                 subMetaText = DEFAULT_SUB_META,
-                statusText = detail.ifBlank { DEFAULT_IDLE_STATUS }
+                statusText = detail.ifBlank { DEFAULT_IDLE_STATUS },
+                activeAgentRunning = false,
+                activeAgentStepCount = 0,
+                activeAgentSummary = "",
+                activeAgentStatus = ""
             )
         }
     }
@@ -184,8 +192,9 @@ class SessionCoordinator(
 
     fun onPhoneActionLogged(record: PhoneActionRecord) {
         val statusIcon = when (record.status) {
+            "running" -> "⚡"
             "done" -> "✓"
-            "denied", "blocked" -> "拦截"
+            "denied", "blocked" -> "🛡"
             else -> "!"
         }
         val key = "act:${record.actionId}"
@@ -203,6 +212,7 @@ class SessionCoordinator(
                 status = record.status,
                 detail = record.detail
             )
+            val isNewStep = idx < 0
             if (idx >= 0) {
                 list[idx] = entry
                 scrollIdx = idx
@@ -211,10 +221,15 @@ class SessionCoordinator(
                 while (list.size > MAX_TRANSCRIPT_ITEMS) list.removeAt(0)
                 scrollIdx = list.lastIndex
             }
+            val nextStepCount = if (isNewStep) st.activeAgentStepCount + 1 else st.activeAgentStepCount.coerceAtLeast(1)
             st.copy(
                 showingTranscriptStage = true,
                 bannerText = "$statusIcon 手机操控 · ${record.summary}",
-                transcripts = list
+                transcripts = list,
+                activeAgentRunning = record.status == "running",
+                activeAgentStepCount = nextStepCount,
+                activeAgentSummary = record.summary,
+                activeAgentStatus = record.status
             )
         }
         if (scrollIdx >= 0) _effects.tryEmit(UiEffect.ScrollTranscript(scrollIdx))
@@ -263,7 +278,12 @@ class SessionCoordinator(
 
     fun returnToLaunchpad() {
         _state.update {
-            it.copy(showingTranscriptStage = false, bannerText = null)
+            it.copy(
+                showingTranscriptStage = false,
+                bannerText = null,
+                activeAgentRunning = false,
+                activeAgentSummary = ""
+            )
         }
     }
 
@@ -449,7 +469,7 @@ class SessionCoordinator(
 
     companion object {
         const val MAX_TRANSCRIPT_ITEMS = 120
-        const val DEFAULT_IDLE_STATUS = "准备就绪 · 轻点极光球或下方通话键"
-        const val DEFAULT_SUB_META = "Obsidian v3.1 · 灵动胶囊 · 圈画提问 · 交互白板 · 精准操控"
+        const val DEFAULT_IDLE_STATUS = "轻点极光球，或直接说出指令"
+        const val DEFAULT_SUB_META = "Phone Agent 3.0 · 确定性杀后台 · 交互白板 · 精准操控"
     }
 }

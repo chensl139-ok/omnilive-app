@@ -233,6 +233,47 @@ struct OmniLiveCoreVerify {
         precondition(session.state.isIdle && session.state.showingTranscriptStage && !session.state.stageBoard.isVisible)
         print("[PASS] 20. CallSessionStore Hangup & Local Finish")
 
-        print("ALL 20 SWIFT CORE VERIFICATION TESTS PASSED!")
+        // 21. v4.0.0 Unified AgentPromptBuilder (phone on vs off)
+        let promptOn = AgentPromptBuilder.buildInstructions(baseInstructions: "你是助手", phoneControlEnabled: true)
+        let promptOff = AgentPromptBuilder.buildInstructions(baseInstructions: "你是助手", phoneControlEnabled: false)
+        precondition(promptOn.contains("stage_show_board") && promptOn.contains("Phone Agent 3.0") && promptOn.contains("phone_open_app"))
+        precondition(promptOff.contains("stage_show_board") && !promptOff.contains("phone_open_app"))
+        print("[PASS] 21. AgentPromptBuilder Unified Multimodal Prompting")
+
+        // 22. v4.0.0 Multi-provider tool parity when phoneControlEnabled=false (Stage tools remain active!)
+        let oaiStageOnly = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: false)
+        let gemStageOnly = IosPhoneToolCatalog.geminiToolsJson(includePhoneTools: false)
+        let gemDecls = (gemStageOnly.first?["functionDeclarations"] as? [[String: Any]]) ?? []
+        precondition(oaiStageOnly.count == 4 && gemDecls.count == 4)
+        print("[PASS] 22. Multi-Provider Stage Tool Parity (OpenAI / Gemini / MOSS)")
+
+        // 23. v4.0.0 AgentLoopGuard stagnation & A<->B oscillation detection
+        var fakeClock: Int64 = 1_000_000
+        let loopGuard = AgentLoopGuard(softStepBudget: 6, idleResetWindowMs: 30_000, clockMs: { fakeClock })
+        let v1 = loopGuard.recordStep(toolName: "phone_open_app", targetSignature: "微信", screenChanged: false, ok: true)
+        precondition(!v1.stagnant && v1.recoveryHint.isEmpty)
+        fakeClock += 1000
+        let v2 = loopGuard.recordStep(toolName: "phone_open_app", targetSignature: "微信", screenChanged: false, ok: true)
+        precondition(v2.stagnant && v2.recoveryHint.contains("连续重复执行"))
+        loopGuard.reset()
+        _ = loopGuard.recordStep(toolName: "a", targetSignature: "1", screenChanged: true, ok: true)
+        _ = loopGuard.recordStep(toolName: "b", targetSignature: "2", screenChanged: true, ok: true)
+        _ = loopGuard.recordStep(toolName: "a", targetSignature: "1", screenChanged: true, ok: true)
+        let vOsc = loopGuard.recordStep(toolName: "b", targetSignature: "2", screenChanged: true, ok: true)
+        precondition(vOsc.oscillating && vOsc.recoveryHint.contains("震荡"))
+        print("[PASS] 23. AgentLoopGuard Stagnation & Oscillation Detection")
+
+        // 24. v4.0.0 AgentLoopGuard soft step budget & idle window auto-reset
+        let budgetGuard = AgentLoopGuard(softStepBudget: 3, idleResetWindowMs: 5_000, clockMs: { fakeClock })
+        _ = budgetGuard.recordStep(toolName: "t1", targetSignature: "a", screenChanged: true, ok: true)
+        _ = budgetGuard.recordStep(toolName: "t2", targetSignature: "b", screenChanged: true, ok: true)
+        let vBudget = budgetGuard.recordStep(toolName: "t3", targetSignature: "c", screenChanged: true, ok: true)
+        precondition(vBudget.budgetWarning && vBudget.stepIndex == 3 && vBudget.recoveryHint.contains("软上限"))
+        fakeClock += 10_000
+        let vReset = budgetGuard.recordStep(toolName: "t4", targetSignature: "d", screenChanged: true, ok: true)
+        precondition(!vReset.budgetWarning && vReset.stepIndex == 1)
+        print("[PASS] 24. AgentLoopGuard Soft Step Budget & Idle Auto-Reset")
+
+        print("ALL 24 SWIFT CORE VERIFICATION TESTS PASSED!")
     }
 }

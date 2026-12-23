@@ -82,67 +82,28 @@ class PhoneAgentController(
     private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val pendingStagePrompts = ConcurrentHashMap<String, Pair<StagePromptRequest, CompletableDeferred<String?>>>()
     private val execMutex = Mutex()
+    private val lifecycleEngine = AppLifecycleEngine(context)
+    private val loopGuard = AgentLoopGuard()
     @Volatile private var activePhoneExecution = false
+    @Volatile private var activeRunActionId: String? = null
 
     @Volatile private var lastThumbHash: IntArray? = null
     @Volatile private var lastOcrTokens: List<OcrToken> = emptyList()
     @Volatile private var lastOcrElements: JSONArray = JSONArray()
     @Volatile private var lastMarks: List<ScreenMark> = emptyList()
+    @Volatile private var lastA11yDigest: String = ""
+    @Volatile private var lastScreenCapturedMs: Long = 0L
     @Volatile private var lastGridCols: Int = 16
     @Volatile private var lastGridRows: Int = 8
     @Volatile private var activeZoomRegion: ZoomRegion? = null
 
     val recentActions = mutableListOf<PhoneActionRecord>()
 
-    private val appPackages = mapOf(
-        "微信" to "com.tencent.mm",
-        "wechat" to "com.tencent.mm",
-        "支付宝" to "com.eg.android.AlipayGphone",
-        "alipay" to "com.eg.android.AlipayGphone",
-        "抖音" to "com.ss.android.ugc.aweme",
-        "douyin" to "com.ss.android.ugc.aweme",
-        "小红书" to "com.xingin.xhs",
-        "xiaohongshu" to "com.xingin.xhs",
-        "淘宝" to "com.taobao.taobao",
-        "京东" to "com.jingdong.app.mall",
-        "美团" to "com.sankuai.meituan",
-        "高德地图" to "com.autonavi.minimap",
-        "高德" to "com.autonavi.minimap",
-        "百度地图" to "com.baidu.BaiduMap",
-        "哔哩哔哩" to "tv.danmaku.bili",
-        "b站" to "tv.danmaku.bili",
-        "bilibili" to "tv.danmaku.bili",
-        "网易云音乐" to "com.netease.cloudmusic",
-        "qq音乐" to "com.tencent.qqmusic",
-        "qq" to "com.tencent.mobileqq",
-        "微博" to "com.sina.weibo",
-        "设置" to "com.android.settings",
-        "settings" to "com.android.settings",
-        "浏览器" to "com.android.chrome",
-        "chrome" to "com.android.chrome",
-        "相机" to "com.android.camera",
-        "王者荣耀" to "com.tencent.tmgp.sgame",
-        "王者" to "com.tencent.tmgp.sgame",
-        "honor of kings" to "com.tencent.tmgp.sgame",
-        "王者营地" to "com.tencent.gamehelper.smoba",
-        "和平精英" to "com.tencent.tmgp.pubgmhd",
-        "原神" to "com.miHoYo.Yuanshen",
-        "崩坏星穹铁道" to "com.miHoYo.hkrpg",
-        "星穹铁道" to "com.miHoYo.hkrpg",
-        "飞书" to "com.ss.android.lark",
-        "钉钉" to "com.alibaba.android.rimet",
-        "企业微信" to "com.tencent.wework",
-        "拼多多" to "com.xunmeng.pinduoduo",
-        "知乎" to "com.zhihu.android",
-        "携程" to "ctrip.android.view",
-        "滴滴" to "com.sdu.didi.psnger",
-        "大众点评" to "com.dianping.v1",
-        "youtube" to "com.google.android.youtube",
-        "spotify" to "com.spotify.music"
-    )
-
     private val lowRiskTools = setOf(
         "phone_status",
+        "phone_list_apps",
+        "phone_kill_app",
+        "phone_clear_background",
         "phone_get_screen",
         "phone_zoom",
         "phone_wait",
@@ -155,6 +116,10 @@ class PhoneAgentController(
         "screen_annotate",
         "screen_clear_annotations"
     )
+
+    fun resetLoopGuard() {
+        loopGuard.reset()
+    }
 
     private val stageUiOnlyTools = setOf(
         "stage_show_board",
@@ -203,6 +168,7 @@ class PhoneAgentController(
 
     fun emergencyStop() {
         configStore.phoneControlEnabled = false
+        loopGuard.reset()
         pendingConfirmations.values.forEach { it.complete(false) }
         pendingConfirmations.clear()
         pendingStagePrompts.values.forEach { it.second.complete(null) }
@@ -240,6 +206,18 @@ class PhoneAgentController(
         }
         "phone_wait" -> "等待 ${args.optDouble("seconds", 3.0).toInt().coerceIn(1, 8)} 秒加载"
         "phone_tap_text" -> "精准点击文字「${args.optString("text")}」"
+        "phone_tap_sequence" -> {
+            val arr = args.optJSONArray("targets")
+            val preview = buildString {
+                if (arr != null) {
+                    for (i in 0 until arr.length().coerceAtMost(8)) {
+                        if (i > 0) append('→')
+                        append(arr.optString(i))
+                    }
+                }
+            }.ifBlank { "序列" }
+            "连续精准点击：$preview"
+        }
         "phone_tap_id" -> {
             val id = args.optInt("id", -1)
             val reason = args.optString("reason").trim()
@@ -276,8 +254,22 @@ class PhoneAgentController(
             if (reason.isNotEmpty()) "拖拽「$reason」($from→$to)" else "拖拽 $from → $to"
         }
         "phone_key" -> "按下系统键：${args.optString("key", "back")}"
-        "phone_input_text" -> "输入文字：「${args.optString("text").take(32)}」"
+        "phone_input_text" -> {
+            val txt = args.optString("text").take(28)
+            val submit = if (args.optBoolean("submit", false)) "并提交" else ""
+            "输入文字「$txt」$submit"
+        }
         "phone_open_app" -> "打开应用：${args.optString("app_name")}"
+        "phone_kill_app" -> "强行停止后台：${args.optString("app_name")}"
+        "phone_clear_background" -> {
+            val keep = args.optJSONArray("keep_apps")
+            if (keep != null && keep.length() > 0) "选择性清理后台（保留 ${keep.length()} 个）"
+            else "一键清理手机后台"
+        }
+        "phone_list_apps" -> {
+            val q = args.optString("query").trim()
+            if (q.isNotEmpty()) "检索已安装应用「$q」" else "列出已安装应用"
+        }
         "phone_open_url" -> "打开链接：${args.optString("url").take(50)}"
         "phone_copy_text" -> "复制到剪贴板：「${args.optString("text").take(28)}」"
         "stage_show_board" -> "展开 AI 白板：「${args.optString("title", "交互白板").take(24)}」"
@@ -293,7 +285,7 @@ class PhoneAgentController(
         synchronized(recentActions) { recentActions.clear() }
     }
 
-    private fun log(tool: String, summary: String, status: String, detail: String = "", actionId: String = UUID.randomUUID().toString().take(8)): PhoneActionRecord {
+    private fun log(tool: String, summary: String, status: String, detail: String = "", actionId: String = activeRunActionId ?: UUID.randomUUID().toString().take(8)): PhoneActionRecord {
         Log.i("OmniLive", "PhoneAgent [$tool] $status: $summary ${if (detail.isNotBlank()) "($detail)" else ""}")
         val rec = PhoneActionRecord(tool, summary, status, detail, System.currentTimeMillis(), actionId)
         synchronized(recentActions) {
@@ -310,6 +302,8 @@ class PhoneAgentController(
         lastOcrTokens = shot.ocrTokens
         lastOcrElements = shot.ocrElements
         lastMarks = shot.marks
+        lastA11yDigest = shot.a11yDigest
+        lastScreenCapturedMs = System.currentTimeMillis()
         lastGridCols = shot.gridCols
         lastGridRows = shot.gridRows
     }
@@ -392,11 +386,13 @@ class PhoneAgentController(
         }
 
         OmniAccessibilityService.instance?.let { svc ->
-            if (!uiBridge.isActivityForeground() || toolName == "phone_open_app") {
+            val leavingApp = toolName in setOf("phone_open_app", "phone_kill_app", "phone_clear_background")
+            if (!uiBridge.isActivityForeground() || leavingApp) {
+                val nextStep = loopGuard.currentStepCount() + 1
                 svc.showStatusPill(
-                    message = "AI · $summary",
+                    message = "步$nextStep · $summary",
                     micMuted = uiBridge.isMicMuted(),
-                    statusDotColor = android.graphics.Color.parseColor("#F59E0B"),
+                    statusDotColor = android.graphics.Color.parseColor("#E5C98B"),
                     onToggleMic = { uiBridge.onToggleMicFromOverlay() },
                     onInterrupt = { uiBridge.onInterruptFromOverlay() },
                     onStartLasso = { uiBridge.onStartLassoFromOverlay() },
@@ -406,14 +402,21 @@ class PhoneAgentController(
         }
 
         return execMutex.withLock {
+            val runId = UUID.randomUUID().toString().take(8)
+            activeRunActionId = runId
             activePhoneExecution = true
+            log(toolName, summary, "running", "Phone Agent 3.0 执行中...", actionId = runId)
             try {
                 when (toolName) {
                     "phone_open_app" -> execOpenApp(args.optString("app_name"), summary)
+                    "phone_kill_app" -> execKillApp(args, summary)
+                    "phone_clear_background" -> execClearBackground(args, summary)
+                    "phone_list_apps" -> execListApps(args, summary)
                     "phone_open_url" -> execOpenUrl(args.optString("url"), summary)
                     "phone_copy_text" -> execCopyText(args.optString("text"), summary)
-                    "phone_key" -> execKey(args.optString("key"), summary)
+                    "phone_key" -> execKey(args, summary)
                     "phone_tap_text" -> execTapText(args, summary)
+                    "phone_tap_sequence" -> execTapSequence(args, summary)
                     "phone_tap_id" -> execTapId(args, summary)
                     "phone_zoom" -> execZoom(args, summary)
                     "phone_tap" -> execTap(args, summary)
@@ -421,7 +424,7 @@ class PhoneAgentController(
                     "phone_scroll_find" -> execScrollFind(args, summary)
                     "phone_long_press" -> execLongPress(args, summary)
                     "phone_drag" -> execDrag(args, summary)
-                    "phone_input_text" -> execInputText(args.optString("text"), summary)
+                    "phone_input_text" -> execInputText(args, summary)
                     "phone_get_screen" -> execGetScreen(summary)
                     "phone_wait" -> execWait(args, summary)
                     "screen_annotate" -> execScreenAnnotate(args, summary)
@@ -430,6 +433,7 @@ class PhoneAgentController(
                 }
             } finally {
                 activePhoneExecution = false
+                activeRunActionId = null
             }
         }
     }
@@ -520,47 +524,190 @@ class PhoneAgentController(
         return JSONObject().put("ok", true).put("message", "已清除屏幕上的全部指引标注。")
     }
 
-    private fun execOpenApp(appName: String, summary: String): JSONObject {
+    private suspend fun execOpenApp(appName: String, summary: String): JSONObject {
         val raw = appName.trim()
         if (raw.isEmpty()) return JSONObject().put("ok", false).put("message", "应用名称为空")
         val pm = context.packageManager
 
-        val pkg = appPackages[raw.lowercase()]
-            ?: appPackages.entries.firstOrNull { raw.lowercase().contains(it.key) || it.key.contains(raw.lowercase()) }?.value
-            ?: if ('.' in raw && ' ' !in raw) raw else findInstalledPackageByLabel(raw)
-
-        if (pkg == null) {
+        val resolved = AppResolver.resolve(context, raw)
+        if (resolved == null) {
             log("phone_open_app", summary, "error", "未找到应用 $raw")
-            return JSONObject().put("ok", false).put("message", "手机上未找到应用「$raw」")
+            return JSONObject().put("ok", false)
+                .put("error", "app_not_found")
+                .put("message", "手机上未找到应用「$raw」，可先调用 phone_list_apps 查询准确名称。")
         }
+        val pkg = resolved.packageName
         val launch = pm.getLaunchIntentForPackage(pkg)
         if (launch == null) {
             log("phone_open_app", summary, "error", "无法启动 $pkg")
-            return JSONObject().put("ok", false).put("message", "未安装或无法启动「$raw」($pkg)")
+            return JSONObject().put("ok", false)
+                .put("error", "app_not_launchable")
+                .put("message", "未安装或无法启动「${resolved.label}」($pkg)")
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launcherCtx: Context = OmniAccessibilityService.instance ?: context
+        val svc = OmniAccessibilityService.instance
+        val launcherCtx: Context = svc ?: context
         launcherCtx.startActivity(launch)
         activeZoomRegion = null
-        log("phone_open_app", summary, "done", pkg)
-        return JSONObject()
-            .put("ok", true)
-            .put("package", pkg)
-            .put("message", "已启动 $raw ($pkg)。若为大型应用或游戏，请先调用 phone_wait 等待加载，再根据截图上的编号 #1..#N 或文字继续操作。")
+
+        var landedFg = ""
+        var shot: CapturedScreen? = null
+        if (svc != null) {
+            // Poll up to 2.4s until the target package reaches foreground (handles cold launch cleanly!)
+            repeat(16) {
+                delay(150L)
+                val fg = svc.getForegroundPackageName()
+                landedFg = fg
+                if (fg == pkg) return@repeat
+                // Auto-dismiss MIUI/HyperOS inter-app launch prompt if shown
+                if (fg == "com.miui.securitycenter" || fg == "com.lbe.security.miui") {
+                    val allowBtn = svc.findDialogConfirmButton(listOf("允许", "打开", "确定"), listOf("拒绝", "取消"))
+                    if (allowBtn != null) svc.clickNodeOrCenter(allowBtn)
+                }
+            }
+            delay(450L)
+            landedFg = svc.getForegroundPackageName()
+            shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+            if (shot != null) updateScreenState(shot)
+        }
+
+        val verdict = loopGuard.recordStep("phone_open_app", pkg, landedFg.ifBlank { pkg }, landedFg == pkg || shot != null, true)
+        log("phone_open_app", summary, "done", "pkg=$pkg fg=$landedFg marks=${shot?.marks?.size ?: 0} step=${verdict.stepIndex}")
+
+        return JSONObject().apply {
+            put("ok", true)
+            put("package", pkg)
+            put("app_label", resolved.label)
+            put("foreground_package", landedFg.ifBlank { pkg })
+            put("step_index", verdict.stepIndex)
+            if (svc != null) put("screen_context", svc.inspectScreenContext())
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
+            if (shot != null) {
+                put("orientation", shot.orientation)
+                put("grid_range", gridRangeHint(shot.gridCols, shot.gridRows))
+                put("marks", shot.marksJson)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
+            }
+            put(
+                "message",
+                if (shot != null) {
+                    "已启动「${resolved.label}」($pkg) 并附带当前标注截屏（#1..#${shot.marks.size}），请直接执行下一步；若仍处于游戏/启动加载动画，可再调 phone_wait。"
+                } else {
+                    "已启动「${resolved.label}」($pkg)。"
+                }
+            )
+        }
     }
 
-    private fun findInstalledPackageByLabel(label: String): String? {
-        val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = runCatching { pm.queryIntentActivities(intent, 0) }.getOrNull() ?: return null
-        val low = label.lowercase()
-        for (ri in apps) {
-            val appLabel = ri.loadLabel(pm).toString().lowercase()
-            if (appLabel == low || appLabel.contains(low)) {
-                return ri.activityInfo.packageName
+    private suspend fun execKillApp(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_kill_app", summary)
+        val appName = args.optString("app_name").trim()
+        val returnTo = args.optString("return_to", "home").trim().ifEmpty { "home" }
+
+        val res = lifecycleEngine.forceStopApp(svc, appName, returnTo)
+        activeZoomRegion = null
+        val fgAfter = svc.getForegroundPackageName()
+        val verdict = loopGuard.recordStep(
+            toolName = "phone_kill_app",
+            targetSignature = res.packageName.ifBlank { appName },
+            foregroundPkg = fgAfter,
+            screenChanged = res.ok,
+            ok = res.ok
+        )
+        log(
+            "phone_kill_app",
+            summary,
+            if (res.ok) "done" else if (res.status == "self_protected") "blocked" else "error",
+            "status=${res.status} pkg=${res.packageName} verified=${res.verifiedStopped} step=${verdict.stepIndex}"
+        )
+
+        val out = JSONObject().apply {
+            put("ok", res.ok)
+            put("status", res.status)
+            put("package", res.packageName)
+            put("app_label", res.appLabel)
+            put("verified_stopped", res.verifiedStopped)
+            put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
+            put("message", res.detail)
+        }
+        // If failed or caller requested stay, attach screenshot so model can diagnose visually
+        if (!res.ok && res.status != "self_protected" && res.status != "not_found") {
+            val shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+            if (shot != null) {
+                updateScreenState(shot)
+                out.put("marks", shot.marksJson)
+                out.put("ocr_elements", shot.ocrElements)
+                out.put("screenshot_data_url", shot.dataUrl)
+                out.put("screenshot_caption", fullScreenCaption(shot))
             }
         }
-        return null
+        return out
+    }
+
+    private suspend fun execClearBackground(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_clear_background", summary)
+        val keepList = mutableListOf<String>()
+        val arr = args.optJSONArray("keep_apps")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotEmpty()) keepList.add(item)
+            }
+        }
+        val returnTo = args.optString("return_to", "home").trim().ifEmpty { "home" }
+
+        val res = lifecycleEngine.clearBackgroundApps(svc, keepList, returnTo)
+        activeZoomRegion = null
+        val fgAfter = svc.getForegroundPackageName()
+        val verdict = loopGuard.recordStep(
+            toolName = "phone_clear_background",
+            targetSignature = keepList.joinToString(","),
+            foregroundPkg = fgAfter,
+            screenChanged = res.ok,
+            ok = res.ok
+        )
+        log(
+            "phone_clear_background",
+            summary,
+            if (res.ok) "done" else "error",
+            "mode=${res.mode} cleared=${res.clearedCount} kept=${res.keptApps.joinToString(",")} step=${verdict.stepIndex}"
+        )
+
+        return JSONObject().apply {
+            put("ok", res.ok)
+            put("mode", res.mode)
+            put("cleared_count", res.clearedCount)
+            put("cleared_apps", JSONArray(res.clearedApps))
+            put("kept_apps", JSONArray(res.keptApps))
+            put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
+            put("message", res.detail)
+        }
+    }
+
+    private fun execListApps(args: JSONObject, summary: String): JSONObject {
+        val query = args.optString("query").trim()
+        val limit = args.optInt("limit", 35).coerceIn(1, 80)
+        val all = AppResolver.queryInstalledApps(context)
+        val filtered = AppResolver.filterInstalledApps(all, query, limit)
+        val arr = JSONArray()
+        for (app in filtered) {
+            arr.put(JSONObject().put("name", app.label).put("package", app.packageName))
+        }
+        log("phone_list_apps", summary, "done", "total=${all.size} matched=${filtered.size}")
+        return JSONObject().apply {
+            put("ok", true)
+            put("total_installed", all.size)
+            put("apps", arr)
+            put("message", "共找到 ${filtered.size} 个匹配应用（设备共 ${all.size} 个可启动应用）。")
+        }
     }
 
     private fun execOpenUrl(url: String, summary: String): JSONObject {
@@ -584,8 +731,9 @@ class PhoneAgentController(
         return JSONObject().put("ok", true).put("message", "已复制到手机剪贴板")
     }
 
-    private fun execKey(key: String, summary: String): JSONObject {
-        val k = key.lowercase()
+    private suspend fun execKey(args: JSONObject, summary: String): JSONObject {
+        val k = args.optString("key").lowercase()
+        val returnScreen = args.optBoolean("return_screen", true)
         if (k == "volume_up" || k == "volume_down") {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val dir = if (k == "volume_up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
@@ -595,10 +743,34 @@ class PhoneAgentController(
         }
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_key", summary)
+        val fgBefore = svc.getForegroundPackageName()
         val ok = svc.performSystemKey(k)
         activeZoomRegion = null
-        log("phone_key", summary, if (ok) "done" else "error")
-        return JSONObject().put("ok", ok).put("message", if (ok) "已按下 $k" else "按键执行失败")
+        if (ok && k in setOf("back", "home", "recents", "notifications")) {
+            delay(650L)
+        }
+        val fgAfter = svc.getForegroundPackageName()
+        val shot = if (ok && returnScreen && k in setOf("back", "home", "recents", "notifications")) {
+            svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)?.also { updateScreenState(it) }
+        } else null
+        val verdict = loopGuard.recordStep("phone_key", k, fgAfter, ok && (fgBefore != fgAfter || k != "back"), ok)
+        log("phone_key", summary, if (ok) "done" else "error", "key=$k fg=$fgAfter step=${verdict.stepIndex}")
+        return JSONObject().apply {
+            put("ok", ok)
+            put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            put("screen_context", svc.inspectScreenContext())
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
+            if (shot != null) {
+                put("orientation", shot.orientation)
+                put("grid_range", gridRangeHint(shot.gridCols, shot.gridRows))
+                put("marks", shot.marksJson)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
+            }
+            put("message", if (ok) "已按下 $k 并刷新当前画面" else "按键执行失败")
+        }
     }
 
     private suspend fun execWait(args: JSONObject, summary: String): JSONObject {
@@ -628,9 +800,9 @@ class PhoneAgentController(
     }
 
     /**
-     * Tier-1 Pinpoint Tap by Text:
-     * Element-split Chinese OCR + Accessibility tree + multi-occurrence disambiguation (near / position / index)
-     * + smart page-change verification + auto 3x sniper-zoom recovery if missed!
+     * Tier-1 Pinpoint Tap by Text (Tap Precision 3.0):
+     * Fast-path live Accessibility tree lookup (<10ms!) with clickability weighting + symbol alias
+     * normalization ("+" <-> "加", "=" <-> "等于"), falling back to fresh OCR only when needed.
      */
     private suspend fun execTapText(args: JSONObject, summary: String): JSONObject {
         val svc = OmniAccessibilityService.instance
@@ -642,32 +814,62 @@ class PhoneAgentController(
         val index = args.optInt("index", 1).coerceAtLeast(1)
 
         val fgBefore = svc.getForegroundPackageName()
-        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = true)
-        val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
-        val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
-        val beforeMarks = beforeShot?.marks ?: lastMarks
-        if (beforeShot != null) updateScreenState(beforeShot)
+        val beforeDigest = svc.computeAccessibilityTextDigest()
+        val liveA11y = svc.collectAccessibilityCandidates(60)
+        val livePool = liveA11y
+            .filter { !it.label.startsWith("图标") }
+            .map { TapCandidate(it.label, it.rx, it.ry, it.left, it.top, it.right, it.bottom, it.clickable, "a11y") }
 
-        // Build unified candidate list from split OCR + Accessibility marks
-        val pool = mutableListOf<Triple<String, Float, Float>>()
-        for (t in beforeOcr) pool.add(Triple(t.text, t.rx, t.ry))
-        for (m in beforeMarks) {
-            if (m.kind == "ui" && !m.label.startsWith("图标")) {
-                pool.add(Triple(m.label, m.rx, m.ry))
+        val fastMatch = TapPrecisionEngine.selectBestTarget(query, livePool, near, position, index)
+        val isCacheFresh = lastThumbHash != null && (System.currentTimeMillis() - lastScreenCapturedMs) < 4200L
+
+        val beforeHash: IntArray?
+        val beforeOcr: List<OcrToken>
+        val picked: TextMatchCandidate?
+        val totalMatches: Int
+
+        if (fastMatch.first != null) {
+            // Live A11y hit in <10ms! Skip redundant pre-tap takeScreenshot when baseline cache is fresh!
+            picked = fastMatch.first
+            totalMatches = fastMatch.second
+            if (isCacheFresh) {
+                beforeHash = lastThumbHash
+                beforeOcr = lastOcrTokens
+            } else {
+                val baseShot = svc.captureScreenshot(drawOverlay = false, runOcr = false, includeMarks = false)
+                beforeHash = baseShot?.thumbHash ?: lastThumbHash
+                beforeOcr = lastOcrTokens
             }
+        } else {
+            val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = true)
+            beforeHash = beforeShot?.thumbHash ?: lastThumbHash
+            beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
+            val beforeMarks = beforeShot?.marks ?: lastMarks
+            if (beforeShot != null) updateScreenState(beforeShot)
+
+            val fullPool = mutableListOf<TapCandidate>()
+            for (m in beforeMarks) {
+                if (m.kind == "ui" && !m.label.startsWith("图标")) {
+                    fullPool.add(TapCandidate(m.label, m.rx, m.ry, m.left, m.top, m.right, m.bottom, m.clickable, "a11y"))
+                }
+            }
+            for (t in beforeOcr) {
+                fullPool.add(TapCandidate(t.text, t.rx, t.ry, t.left, t.top, t.right, t.bottom, false, "ocr"))
+            }
+            val fullRes = TapPrecisionEngine.selectBestTarget(query, fullPool, near, position, index)
+            picked = fullRes.first
+            totalMatches = fullRes.second
         }
 
-        val (picked, totalMatches) = selectBestTextCandidate(query, pool, near, position, index)
         if (picked == null) {
-            // Re-send annotated screenshot so model immediately sees real labels & marks
             val annotated = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
             if (annotated != null) updateScreenState(annotated)
             log("phone_tap_text", summary, "error", "未在当前画面识别到「$query」")
             return JSONObject().apply {
                 put("ok", false)
                 put("error", "text_not_found")
-                put("marks", annotated?.marksJson ?: beforeShot?.marksJson ?: JSONArray())
-                put("ocr_elements", annotated?.ocrElements ?: beforeShot?.ocrElements ?: lastOcrElements)
+                put("marks", annotated?.marksJson ?: JSONArray())
+                put("ocr_elements", annotated?.ocrElements ?: lastOcrElements)
                 if (annotated != null) {
                     put("screenshot_data_url", annotated.dataUrl)
                     put("screenshot_caption", fullScreenCaption(annotated))
@@ -676,6 +878,7 @@ class PhoneAgentController(
             }
         }
 
+        val nativeNode = svc.findClickableNodeAt(picked.rx, picked.ry, picked.text)
         return performTapAndVerify(
             svc = svc,
             toolName = "phone_tap_text",
@@ -686,11 +889,142 @@ class PhoneAgentController(
             beforeHash = beforeHash,
             beforeOcr = beforeOcr,
             fgBefore = fgBefore,
+            beforeDigest = beforeDigest,
+            nativeClickNode = nativeNode,
             extraFields = {
                 put("matched_text", picked.text)
                 if (totalMatches > 1) put("other_matches_count", totalMatches - 1)
             }
         )
+    }
+
+    /**
+     * High-Speed Exact Tap Sequence (Tap Precision 3.0):
+     * Executes a rapid sequence of same-screen taps (e.g., Calculator ["7","8","+","2","2","="])
+     * in ONE tool turn (~2s total!), resolving each button's exact clickable center live with
+     * per-step SafetyGuard enforcement and one final verified screenshot!
+     */
+    private suspend fun execTapSequence(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance
+            ?: return noAccessibilityError("phone_tap_sequence", summary)
+        val arr = args.optJSONArray("targets")
+        if (arr == null || arr.length() == 0) {
+            return JSONObject().put("ok", false).put("message", "targets 数组不能为空")
+        }
+        val targets = mutableListOf<String>()
+        for (i in 0 until arr.length().coerceAtMost(14)) {
+            val s = arr.optString(i).trim()
+            if (s.isNotEmpty()) targets.add(s)
+        }
+        if (targets.isEmpty()) return JSONObject().put("ok", false).put("message", "targets 缺少有效按键")
+
+        val intervalMs = args.optLong("interval_ms", 240L).coerceIn(140L, 800L)
+        val fgBefore = svc.getForegroundPackageName()
+        val beforeDigest = svc.computeAccessibilityTextDigest()
+        val executed = JSONArray()
+        val failedSteps = mutableListOf<String>()
+        var lastRx = 0.5f
+        var lastRy = 0.5f
+
+        for (stepText in targets) {
+            // Hard safety guardrail on EVERY step inside the sequence!
+            val guard = PhoneSafetyGuard.evaluate("phone_tap_text", JSONObject().put("text", stepText), stepText)
+            if (guard.requiresForceConfirm) {
+                log("phone_tap_sequence", summary, "blocked", "序列步骤命中高危词「${guard.matchedKeyword}」")
+                return JSONObject().put("ok", false).put("error", "safety_guard_blocked")
+                    .put("executed", executed)
+                    .put("message", "${guard.warningMessage} 请改用 phone_tap_text 单独确认。")
+            }
+
+            // Support "#12" mark IDs or text/symbol labels!
+            val markId = if (stepText.startsWith("#")) stepText.substring(1).toIntOrNull() else null
+            val pt: Pair<Float, Float>? = if (markId != null) {
+                lastMarks.firstOrNull { it.id == markId }?.let { it.rx to it.ry }
+            } else {
+                val liveA11y = svc.collectAccessibilityCandidates(60)
+                val pool = mutableListOf<TapCandidate>()
+                for (m in liveA11y) {
+                    if (!m.label.startsWith("图标")) {
+                        pool.add(TapCandidate(m.label, m.rx, m.ry, m.left, m.top, m.right, m.bottom, m.clickable, "a11y"))
+                    }
+                }
+                for (t in lastOcrTokens) {
+                    pool.add(TapCandidate(t.text, t.rx, t.ry, t.left, t.top, t.right, t.bottom, false, "ocr"))
+                }
+                TapPrecisionEngine.selectBestTarget(stepText, pool).first?.let { it.rx to it.ry }
+            }
+
+            if (pt == null) {
+                failedSteps.add(stepText)
+                executed.put(JSONObject().put("target", stepText).put("ok", false))
+                break
+            }
+            lastRx = pt.first
+            lastRy = pt.second
+            val tapped = svc.tapNormalized(pt.first, pt.second)
+            executed.put(
+                JSONObject()
+                    .put("target", stepText)
+                    .put("ok", tapped)
+                    .put("rx", (pt.first * 1000).toInt() / 1000.0)
+                    .put("ry", (pt.second * 1000).toInt() / 1000.0)
+            )
+            if (!tapped) {
+                failedSteps.add(stepText)
+                break
+            }
+            delay(intervalMs)
+        }
+
+        delay(450L)
+        val fgAfter = svc.getForegroundPackageName()
+        val afterDigest = svc.computeAccessibilityTextDigest()
+        val afterShot = svc.captureScreenshot(
+            drawOverlay = true,
+            lastTapRx = lastRx,
+            lastTapRy = lastRy,
+            runOcr = true,
+            includeMarks = true
+        )
+        if (afterShot != null) updateScreenState(afterShot)
+        val allOk = failedSteps.isEmpty()
+        val okCount = targets.size - failedSteps.size
+        val changed = beforeDigest != afterDigest || fgBefore != fgAfter
+        val verdict = loopGuard.recordStep("phone_tap_sequence", targets.joinToString(""), fgAfter, changed, allOk)
+        log(
+            "phone_tap_sequence",
+            summary,
+            if (allOk) "done" else "error",
+            "ok=$okCount/${targets.size} changed=$changed fg=$fgAfter step=${verdict.stepIndex}"
+        )
+
+        return JSONObject().apply {
+            put("ok", allOk)
+            put("executed_count", okCount)
+            put("total_count", targets.size)
+            put("executed", executed)
+            put("screen_changed", changed)
+            put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            put("screen_context", svc.inspectScreenContext())
+            if (afterDigest.isNotBlank()) put("visible_text_summary", afterDigest.take(220))
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
+            if (afterShot != null) {
+                put("orientation", afterShot.orientation)
+                put("marks", afterShot.marksJson)
+                put("ocr_elements", afterShot.ocrElements)
+                put("screenshot_data_url", afterShot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(afterShot))
+            }
+            put(
+                "message",
+                if (allOk) {
+                    "已连续精准点击 ${targets.size} 个按键（${targets.joinToString(" → ")}）并附带最新结果画面，请直接读取结果或继续下一步！"
+                } else {
+                    "连续点击在「${failedSteps.first()}」处未找到对应按钮，已附带当前画面 marks，请核对标签后继续。"
+                }
+            )
+        }
     }
 
     /**
@@ -719,10 +1053,13 @@ class PhoneAgentController(
         }
 
         val fgBefore = svc.getForegroundPackageName()
-        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = false)
+        val beforeDigest = svc.computeAccessibilityTextDigest()
+        val isCacheFresh = lastThumbHash != null && (System.currentTimeMillis() - lastScreenCapturedMs) < 4200L
+        val beforeShot = if (isCacheFresh) null else svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = false)
         val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
         val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
 
+        val nativeNode = if (mark.kind == "ui") svc.findClickableNodeAt(mark.rx, mark.ry, mark.label) else null
         return performTapAndVerify(
             svc = svc,
             toolName = "phone_tap_id",
@@ -733,6 +1070,8 @@ class PhoneAgentController(
             beforeHash = beforeHash,
             beforeOcr = beforeOcr,
             fgBefore = fgBefore,
+            beforeDigest = beforeDigest,
+            nativeClickNode = nativeNode,
             extraFields = {
                 put("mark_id", mark.id)
                 put("mark_label", mark.label)
@@ -806,21 +1145,30 @@ class PhoneAgentController(
             )
         }
         val resolvedCell = if (resolvedZoom == null && cell.isNotEmpty()) parseGridCell(cell, sub, cols, rows) else null
-        val rx = resolvedZoom?.first ?: resolvedCell?.first ?: args.optDouble("rx", 0.5).toFloat()
-        val ry = resolvedZoom?.second ?: resolvedCell?.second ?: args.optDouble("ry", 0.5).toFloat()
+        val rawRx = resolvedZoom?.first ?: resolvedCell?.first ?: args.optDouble("rx", 0.5).toFloat()
+        val rawRy = resolvedZoom?.second ?: resolvedCell?.second ?: args.optDouble("ry", 0.5).toFloat()
+
+        // Tap Precision 3.0 Magnetic Snap-to-Clickable (on native Android apps; disabled on 3D games / sniper zoom!)
+        val liveA11y = if (resolvedZoom == null) svc.collectAccessibilityCandidates(60) else emptyList()
+        val snap = if (resolvedZoom == null) TapPrecisionEngine.magneticSnap(rawRx, rawRy, liveA11y) else SnapResult(rawRx, rawRy, false)
+        val rx = snap.rx
+        val ry = snap.ry
 
         val fgBefore = svc.getForegroundPackageName()
-        // ALWAYS take fresh baseline right before tapping so 3D game change detection is never stale!
-        val beforeShot = svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = false)
+        val beforeDigest = svc.computeAccessibilityTextDigest()
+        val isCacheFresh = lastThumbHash != null && (System.currentTimeMillis() - lastScreenCapturedMs) < 4200L
+        val beforeShot = if (isCacheFresh && liveA11y.size >= 4) null else svc.captureScreenshot(drawOverlay = false, runOcr = true, includeMarks = false)
         val beforeHash = beforeShot?.thumbHash ?: lastThumbHash
         val beforeOcr = beforeShot?.ocrTokens ?: lastOcrTokens
 
         val tapDesc = when {
+            snap.snapped && snap.targetLabel.isNotBlank() -> "磁吸命中「${snap.targetLabel}」"
             resolvedZoom != null -> "狙击格 $zoomCell"
             resolvedCell != null -> "格子 $cell"
             else -> "坐标(${"%.3f".format(rx)}, ${"%.3f".format(ry)})"
         }
 
+        val nativeNode = if (snap.snapped) svc.findClickableNodeAt(rx, ry, snap.targetLabel) else null
         return performTapAndVerify(
             svc = svc,
             toolName = "phone_tap",
@@ -831,15 +1179,23 @@ class PhoneAgentController(
             beforeHash = beforeHash,
             beforeOcr = beforeOcr,
             fgBefore = fgBefore,
+            beforeDigest = beforeDigest,
+            nativeClickNode = nativeNode,
             extraFields = {
                 if (zoomCell.isNotEmpty()) put("zoom_cell", zoomCell)
                 if (cell.isNotEmpty()) put("grid_cell", cell)
+                if (snap.snapped) {
+                    put("magnetic_snapped", true)
+                    put("snapped_target", snap.targetLabel)
+                }
             }
         )
     }
 
     /**
-     * Shared tap + wait + smart OCR/pixel change verification + Automatic 3x Miss-Recovery Sniper Zoom!
+     * Shared tap + smart settle + A11y-digest/OCR/pixel change verification + Automatic 3x Miss-Recovery Sniper Zoom!
+     * Uses real kernel touch gesture (dispatchGesture) at exact clickable center first so MIUI/Flutter/WebView/game
+     * OnTouchListeners NEVER silently drop ACTION_CLICK; falls back to ACTION_CLICK if real touch saw zero change.
      */
     private suspend fun performTapAndVerify(
         svc: OmniAccessibilityService,
@@ -851,11 +1207,26 @@ class PhoneAgentController(
         beforeHash: IntArray?,
         beforeOcr: List<OcrToken>,
         fgBefore: String,
+        beforeDigest: String = lastA11yDigest,
+        nativeClickNode: UiNodeHit? = null,
         extraFields: JSONObject.() -> Unit = {}
     ): JSONObject {
-        val ok = svc.tapNormalized(rx, ry)
-        if (ok) delay(1350)
-        val fgAfter = svc.getForegroundPackageName()
+        val isNativeUi = lastMarks.count { it.kind == "ui" } >= 4 || nativeClickNode != null
+        val settleMs = if (isNativeUi) 650L else 1150L
+        var ok = svc.tapNormalized(rx, ry)
+        if (ok) delay(settleMs)
+
+        var fgAfter = svc.getForegroundPackageName()
+        var afterDigest = svc.computeAccessibilityTextDigest()
+        // Backup hybrid ACTION_CLICK if real touch didn't shift native UI text/package at all
+        if (ok && nativeClickNode != null && fgAfter == fgBefore && beforeDigest.isNotBlank() && afterDigest == beforeDigest) {
+            val clicked = svc.clickNodeOrCenter(nativeClickNode)
+            if (clicked) {
+                delay(450L)
+                fgAfter = svc.getForegroundPackageName()
+                afterDigest = svc.computeAccessibilityTextDigest()
+            }
+        }
 
         // Capture full annotated screen AND simultaneously build a 3x native-res sniper crop around (rx, ry)
         // in case verification detects a miss — ZERO extra takeScreenshot() delay!
@@ -873,7 +1244,9 @@ class PhoneAgentController(
             beforeOcr = beforeOcr,
             afterOcr = afterShot?.ocrTokens ?: emptyList(),
             fgBefore = fgBefore,
-            fgAfter = fgAfter
+            fgAfter = fgAfter,
+            beforeA11yDigest = beforeDigest,
+            afterA11yDigest = afterShot?.a11yDigest?.ifBlank { afterDigest } ?: afterDigest
         )
         if (afterShot != null) updateScreenState(afterShot)
 
@@ -884,11 +1257,19 @@ class PhoneAgentController(
             activeZoomRegion = null
         }
 
+        val verdict = loopGuard.recordStep(
+            toolName = toolName,
+            targetSignature = tapDesc,
+            foregroundPkg = fgAfter,
+            screenChanged = change.changed,
+            ok = ok
+        )
+
         log(
             toolName,
             summary,
             if (ok) "done" else "error",
-            "desc=$tapDesc rx=${"%.3f".format(rx)} ry=${"%.3f".format(ry)} diff=${"%.1f".format(change.pixelDiffPct)}% ocrOverlap=${if (change.ocrOverlap >= 0) "${(change.ocrOverlap * 100).toInt()}%" else "n/a"} changed=${change.changed} autoZoom=$missedAndZoomed fg=$fgAfter"
+            "desc=$tapDesc rx=${"%.3f".format(rx)} ry=${"%.3f".format(ry)} diff=${"%.1f".format(change.pixelDiffPct)}% ocrOverlap=${if (change.ocrOverlap >= 0) "${(change.ocrOverlap * 100).toInt()}%" else "n/a"} changed=${change.changed} autoZoom=$missedAndZoomed fg=$fgAfter step=${verdict.stepIndex}"
         )
 
         return JSONObject().apply {
@@ -901,6 +1282,9 @@ class PhoneAgentController(
             if (change.ocrOverlap >= 0f) put("ocr_overlap", (change.ocrOverlap * 100).toInt() / 100.0)
             put("change_reason", change.reason)
             put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            put("screen_context", svc.inspectScreenContext())
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
             if (afterShot != null) {
                 put("orientation", afterShot.orientation)
                 put("grid_range", gridRangeHint(afterShot.gridCols, afterShot.gridRows))
@@ -920,15 +1304,13 @@ class PhoneAgentController(
                     put("screenshot_caption", fullScreenCaption(afterShot))
                 }
             }
-            put(
-                "message",
-                when {
-                    !ok -> "点击手势被中断"
-                    change.changed -> "已点击 $tapDesc，界面已切换（${change.reason}）。已附带新画面及 #1..#${afterShot?.marks?.size ?: 0} 编号标注，请立刻执行下一步！"
-                    missedAndZoomed -> "⚠️ 点击 $tapDesc 未触发界面切换（${change.reason}），大概率点偏了！已自动将红十字周围放大 3 倍并标注 Z1~Z36 狙击格：请看清红十字偏了多少，直接调用 phone_tap(zoom_cell=\"Z...\") 精准命中，绝对不要谎称点开了或空等！"
-                    else -> "⚠️ 点击 $tapDesc 后画面几乎未变化（${change.reason}）。请改用 phone_tap_text、phone_tap_id 或 phone_zoom 精准修正，不要空等！"
-                }
-            )
+            val baseMsg = when {
+                !ok -> "点击手势被中断"
+                change.changed -> "已点击 $tapDesc，界面已切换（${change.reason}）。已附带新画面及 #1..#${afterShot?.marks?.size ?: 0} 编号标注，请立刻执行下一步！"
+                missedAndZoomed -> "⚠️ 点击 $tapDesc 未触发界面切换（${change.reason}），大概率点偏了！已自动将红十字周围放大 3 倍并标注 Z1~Z36 狙击格：请看清红十字偏了多少，直接调用 phone_tap(zoom_cell=\"Z...\") 精准命中，绝对不要谎称点开了或空等！"
+                else -> "⚠️ 点击 $tapDesc 后画面几乎未变化（${change.reason}）。请改用 phone_tap_text、phone_tap_id 或 phone_zoom 精准修正，不要空等！"
+            }
+            put("message", if (verdict.recoveryHint.isNotBlank()) "$baseMsg\n${verdict.recoveryHint}" else baseMsg)
         }
     }
 
@@ -937,21 +1319,31 @@ class PhoneAgentController(
             ?: return noAccessibilityError("phone_swipe", summary)
         val dir = args.optString("direction", "up")
         val dist = args.optDouble("distance_ratio", 0.48).toFloat()
+        val beforeHash = lastThumbHash
         val ok = svc.swipeDirection(dir, dist)
         activeZoomRegion = null
-        if (ok) delay(900)
+        if (ok) delay(850)
+        val fgAfter = svc.getForegroundPackageName()
         val shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+        val changed = beforeHash == null || shot == null || OmniAccessibilityService.computeDiffPercent(beforeHash, shot.thumbHash) >= 1.5f
         if (shot != null) updateScreenState(shot)
-        log("phone_swipe", summary, if (ok) "done" else "error")
+        val verdict = loopGuard.recordStep("phone_swipe", dir, fgAfter, ok && changed, ok)
+        log("phone_swipe", summary, if (ok) "done" else "error", "dir=$dir changed=$changed step=${verdict.stepIndex}")
         return JSONObject().apply {
             put("ok", ok)
+            put("screen_changed", changed)
+            put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            put("screen_context", svc.inspectScreenContext())
+            if (verdict.recoveryHint.isNotBlank()) put("recovery_hint", verdict.recoveryHint)
             if (shot != null) {
                 put("marks", shot.marksJson)
                 put("ocr_elements", shot.ocrElements)
                 put("screenshot_data_url", shot.dataUrl)
                 put("screenshot_caption", fullScreenCaption(shot))
             }
-            put("message", if (ok) "已向 $dir 滑动并附带滑动后的标注截屏" else "滑动失败")
+            val msg = if (ok) "已向 $dir 滑动并附带滑动后的标注截屏" else "滑动失败"
+            put("message", if (verdict.recoveryHint.isNotBlank()) "$msg\n${verdict.recoveryHint}" else msg)
         }
     }
 
@@ -1161,18 +1553,86 @@ class PhoneAgentController(
         }
     }
 
-    private fun execInputText(text: String, summary: String): JSONObject {
+    private suspend fun execInputText(args: JSONObject, summary: String): JSONObject {
         val svc = OmniAccessibilityService.instance
             ?: return noAccessibilityError("phone_input_text", summary)
-        val ok = svc.inputTextIntoFocusedField(text)
-        if (!ok) {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("OmniLive", text))
-            log("phone_input_text", summary, "done", "未找到焦点输入框，已复制到剪贴板")
-            return JSONObject().put("ok", true).put("message", "当前未检测到聚焦的输入框，已将文字复制到剪贴板方便粘贴。")
+        val text = args.optString("text")
+        val targetField = args.optString("target_field").trim()
+        val clearFirst = args.optBoolean("clear_first", false)
+        val submit = args.optBoolean("submit", false)
+
+        // Optional: automatically tap target input field first (e.g., Settings "搜索系统设置项"!)
+        if (targetField.isNotEmpty()) {
+            val fieldHit = svc.findNodeByMatchers(
+                textKeywords = listOf(targetField, "搜索系统设置项", "搜索", "search"),
+                resourceIdHints = listOf("search_src_text", "search_bar", "search_input", "edit_text", "et_search", "input", "inputarea")
+            )
+            if (fieldHit != null) {
+                svc.clickNodeOrCenter(fieldHit)
+                delay(550L)
+            } else {
+                val pool = mutableListOf<Triple<String, Float, Float>>()
+                lastOcrTokens.forEach { pool.add(Triple(it.text, it.rx, it.ry)) }
+                lastMarks.filter { it.kind == "ui" && !it.label.startsWith("图标") }
+                    .forEach { pool.add(Triple(it.label, it.rx, it.ry)) }
+                val (picked, _) = selectBestTextCandidate(targetField, pool)
+                if (picked != null) {
+                    svc.tapNormalized(picked.rx, picked.ry)
+                    delay(550L)
+                }
+            }
         }
-        log("phone_input_text", summary, "done")
-        return JSONObject().put("ok", true).put("message", "已输入文字：$text")
+
+        val res = svc.inputTextIntoFocusedField(text, clearFirst = clearFirst, submit = submit)
+        val fgAfter = svc.getForegroundPackageName()
+        if (!res.ok) {
+            log("phone_input_text", summary, "error", "未找到可输入控件 method=${res.method}")
+            val shot = svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)
+            if (shot != null) updateScreenState(shot)
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "no_editable_field")
+                put("foreground_package", fgAfter)
+                put("screen_context", svc.inspectScreenContext())
+                if (shot != null) {
+                    put("marks", shot.marksJson)
+                    put("ocr_elements", shot.ocrElements)
+                    put("screenshot_data_url", shot.dataUrl)
+                    put("screenshot_caption", fullScreenCaption(shot))
+                }
+                put("message", "当前未检测到聚焦的输入框（已保护用户原有剪贴板不被覆盖）。请先点击搜索框/输入框（或传入 target_field），再调用 phone_input_text。")
+            }
+        }
+
+        if (submit || targetField.isNotEmpty()) {
+            delay(750L)
+        }
+        val shot = if (submit || targetField.isNotEmpty()) {
+            svc.captureScreenshot(drawOverlay = true, runOcr = true, includeMarks = true)?.also { updateScreenState(it) }
+        } else null
+        val verdict = loopGuard.recordStep("phone_input_text", text, fgAfter, true, true)
+        log("phone_input_text", summary, "done", "method=${res.method} submit=$submit submitted=${res.submitted} step=${verdict.stepIndex}")
+
+        return JSONObject().apply {
+            put("ok", true)
+            put("method", res.method)
+            put("submitted", res.submitted)
+            put("foreground_package", fgAfter)
+            put("step_index", verdict.stepIndex)
+            put("screen_context", svc.inspectScreenContext())
+            if (shot != null) {
+                put("orientation", shot.orientation)
+                put("grid_range", gridRangeHint(shot.gridCols, shot.gridRows))
+                put("marks", shot.marksJson)
+                put("ocr_elements", shot.ocrElements)
+                put("screenshot_data_url", shot.dataUrl)
+                put("screenshot_caption", fullScreenCaption(shot))
+            }
+            val submitNote = if (submit) {
+                if (res.submitted) "并已触发搜索/提交" else "（已写入文字；若页面已出实时下拉候选可直接点击）"
+            } else ""
+            put("message", "已输入文字「$text」$submitNote。")
+        }
     }
 
     private suspend fun execGetScreen(summary: String): JSONObject {
@@ -1196,6 +1656,7 @@ class PhoneAgentController(
             put("grid_range", range)
             put("screen_width", shot?.width ?: w)
             put("screen_height", shot?.height ?: h)
+            put("screen_context", svc.inspectScreenContext())
             if (shot != null) {
                 put("marks", shot.marksJson)
                 put("ocr_elements", shot.ocrElements)
@@ -1394,13 +1855,22 @@ class PhoneAgentController(
             ),
             ToolSpec(
                 "phone_tap_text",
-                "【第1推荐·像素级零误差】按屏幕按钮文字精准点击（底层本地拆词 OCR + 无障碍树双引擎，支持多个同名按钮用 near/position/index 区分，如 text='去领奖', near='战令'）。点击后自动校验页面是否真实变化！",
+                "【第1推荐·像素级零误差】按屏幕按钮文字或符号精准点击（支持 +/加、-/减、×/乘、÷/除、=/等于 别名及原生可点击控件优先加权；多个同名按钮用 near/position/index 区分）。",
                 JSONObject().put("type", "object").put("properties", JSONObject()
-                    .put("text", JSONObject().put("type", "string").put("description", "屏幕上看到的按钮文字，例如 开始游戏、确定、活动、领取、收下、一键领取"))
+                    .put("text", JSONObject().put("type", "string").put("description", "屏幕上看到的按钮文字或符号，例如 开始游戏、确定、活动、领取、7、+、="))
                     .put("near", JSONObject().put("type", "string").put("description", "可选：当屏幕有多个同名按钮时，指定它旁边的参考文字（例如 near='战令' 或 near='邮件'）"))
                     .put("position", JSONObject().put("type", "string").put("description", "可选方位筛选：top/bottom/left/right/top_left/top_right/bottom_left/bottom_right"))
                     .put("index", JSONObject().put("type", "integer").put("description", "可选：多个同名按钮时选第几个（从 1 开始，按从上到下、从左到右）"))
                 ).put("required", JSONArray().put("text")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_tap_sequence",
+                "【同屏极速连点神器】在计算器按键、拨号盘或同页多选按钮上，一次性按顺序精准点击多个文字/符号/编号目标（如 [\"7\",\"8\",\"+\",\"2\",\"2\",\"=\"]），每步实时对齐可点击中心并在全部点完后统一回传结果画面，极速且零漏点！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("targets", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "按顺序点击的按键文字、符号或 #编号 数组（最多 14 步），例如 [\"7\",\"8\",\"+\",\"2\",\"2\",\"=\"]"))
+                    .put("interval_ms", JSONObject().put("type", "integer").put("description", "相邻按键间隔毫秒（140~800，默认 240）"))
+                ).put("required", JSONArray().put("targets")),
                 "async_effect", false
             ),
             ToolSpec(
@@ -1471,28 +1941,59 @@ class PhoneAgentController(
             ),
             ToolSpec(
                 "phone_key",
-                "按下手机系统键：back 返回、home 主屏、recents 多任务、notifications 通知栏、volume_up 音量加、volume_down 音量减。",
+                "按下手机系统键：back 返回、home 主屏、recents 多任务、notifications 通知栏、volume_up 音量加、volume_down 音量减。默认自动附带按键后的最新标注截屏。",
                 JSONObject().put("type", "object").put("properties", JSONObject()
                     .put("key", JSONObject().put("type", "string").put("enum", JSONArray()
                         .put("back").put("home").put("recents").put("notifications").put("volume_up").put("volume_down")))
+                    .put("return_screen", JSONObject().put("type", "boolean").put("description", "按键后是否自动附带最新截屏（默认 true）"))
                 ).put("required", JSONArray().put("key")),
-                "sync", false
+                "async_effect", false
             ),
             ToolSpec(
                 "phone_input_text",
-                "在手机当前聚焦的输入框中输入中英文文字。",
+                "在手机输入框中输入中英文文字。支持先自动点击指定输入框（target_field）、清空原内容（clear_first）以及输入后自动提交搜索/发送（submit=true），底层带 PasteGuard 剪贴板保护！",
                 JSONObject().put("type", "object").put("properties", JSONObject()
-                    .put("text", JSONObject().put("type", "string"))
+                    .put("text", JSONObject().put("type", "string").put("description", "要输入的内容"))
+                    .put("target_field", JSONObject().put("type", "string").put("description", "可选：输入框上的提示文字（如 搜索设置、搜索、发消息），会自动先点击聚焦再输入"))
+                    .put("clear_first", JSONObject().put("type", "boolean").put("description", "输入前是否先清空原文本（默认 false）"))
+                    .put("submit", JSONObject().put("type", "boolean").put("description", "输入后是否立即触发回车/搜索/发送并返回结果画面（默认 false）"))
                 ).put("required", JSONArray().put("text")),
                 "async_effect", false
             ),
             ToolSpec(
                 "phone_open_app",
-                "打开手机上的指定应用或游戏，如王者荣耀、王者营地、微信、支付宝、抖音、小红书、淘宝、美团、高德地图、B站、设置、网易云音乐等。",
+                "打开手机上的指定应用或游戏（支持80+中英文别名及系统应用模糊匹配，如计算器、笔记、设置、王者荣耀、微信、支付宝、抖音、小红书、淘宝、高德地图等）。启动后自动等待落地并附带最新截屏！",
                 JSONObject().put("type", "object").put("properties", JSONObject()
-                    .put("app_name", JSONObject().put("type", "string"))
+                    .put("app_name", JSONObject().put("type", "string").put("description", "应用中文名、英文名或包名"))
                 ).put("required", JSONArray().put("app_name")),
                 "async_effect", false
+            ),
+            ToolSpec(
+                "phone_kill_app",
+                "【杀后台/强停应用神器】确定性地强行停止指定 App 的后台进程（直达系统应用信息页 -> 识别强停按钮 -> 自动确认弹窗 -> 闭环校验已停止 -> 安全返回）。内置自身/系统核心保护红线，绝不误杀 OmniLive 通话或系统桌面！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("app_name", JSONObject().put("type", "string").put("description", "要杀掉后台的应用名称或包名，例如 计算器、抖音、微信、淘宝、王者荣耀"))
+                    .put("return_to", JSONObject().put("type", "string").put("enum", JSONArray().put("home").put("omnilive").put("back").put("stay")).put("description", "强停完成后返回位置：home 桌面（默认）/ omnilive 回到通话页 / back 返回上一页 / stay 留在当前页"))
+                ).put("required", JSONArray().put("app_name")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_clear_background",
+                "【一键清理后台 / 按保留名单清后台】调起多任务视图执行系统一键清理，或在指定 keep_apps 时逐张滑除其他后台卡片并保留指定应用，全程确保 OmniLive 通话服务存活！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("keep_apps", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "可选：需要保留不清理的应用名列表（如 [\"微信\", \"网易云音乐\"]）；不传则一键清理全部后台"))
+                    .put("return_to", JSONObject().put("type", "string").put("enum", JSONArray().put("home").put("omnilive").put("stay")).put("description", "清理完成后去向，默认 home"))
+                ),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_list_apps",
+                "检索手机上实际已安装的可启动应用名称与包名，支持按关键字模糊筛选。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("query", JSONObject().put("type", "string").put("description", "可选关键字，如 计算器、银行、音乐；留空返回常见应用列表"))
+                    .put("limit", JSONObject().put("type", "integer").put("description", "最多返回条数，默认 35"))
+                ),
+                "sync", true
             ),
             ToolSpec(
                 "phone_open_url",

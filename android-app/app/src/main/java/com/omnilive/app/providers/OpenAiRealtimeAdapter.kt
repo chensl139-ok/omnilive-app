@@ -1,6 +1,5 @@
 package com.omnilive.app.providers
 
-import android.util.Base64
 import com.omnilive.app.audio.PcmResampler
 import com.omnilive.app.model.ProviderSettings
 import com.omnilive.app.phone.PhoneAgentController
@@ -9,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -17,6 +18,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,12 +29,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 class OpenAiRealtimeAdapter(
     private val settings: ProviderSettings,
     private val phoneControlEnabled: Boolean,
-    private val listener: LiveAdapterListener
+    private val listener: LiveAdapterListener,
+    httpClient: OkHttpClient? = null
 ) : LiveProviderAdapter {
 
     override val providerId: String = settings.providerId
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val client = httpClient ?: OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val toolMutex = Mutex()
     @Volatile private var ws: WebSocket? = null
     private val closed = AtomicBoolean(false)
     private val apiMode = settings.apiMode.lowercase().ifBlank { "ga" }
@@ -122,8 +126,9 @@ class OpenAiRealtimeAdapter(
                 put("turn_detection", JSONObject().put("type", "server_vad"))
             }
         }
-        if (settings.instructions.isNotBlank()) sess.put("instructions", settings.instructions)
-        if (phoneControlEnabled) sess.put("tools", PhoneAgentController.openAiToolsJson())
+        val inst = AgentPromptBuilder.buildInstructions(settings.instructions, phoneControlEnabled)
+        if (inst.isNotBlank()) sess.put("instructions", inst)
+        sess.put("tools", PhoneAgentController.openAiToolsJson(includePhoneTools = phoneControlEnabled))
         sock.send(JSONObject().put("type", "session.update").put("session", sess).toString())
         listener.onDebugLog("out", "session.update", "mode=$apiMode voice=$voice")
 
@@ -161,7 +166,7 @@ class OpenAiRealtimeAdapter(
             "response.audio.delta", "response.output_audio.delta" -> {
                 val delta = ev.optString("delta")
                 if (delta.isNotEmpty()) {
-                    val pcm = Base64.decode(delta, Base64.DEFAULT)
+                    val pcm = Base64.getDecoder().decode(delta)
                     listener.onStatusChanged("speaking", "AI 回复中...")
                     listener.onAudioChunk(pcm, providerRate, ev.optString("response_id", currentRunId), ev.optString("item_id", currentRunId), UUID.randomUUID().toString().take(8), false)
                 }
@@ -192,13 +197,32 @@ class OpenAiRealtimeAdapter(
         }
     }
 
-    private suspend fun runToolCall(callId: String, name: String, argsStr: String) {
+    private suspend fun runToolCall(callId: String, name: String, argsStr: String) = toolMutex.withLock {
         val args = runCatching { JSONObject(argsStr) }.getOrDefault(JSONObject())
         val res = runCatching { listener.onExecuteTool(name, args) }
             .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "err") }
+        val screenshotUrl = res.optString("screenshot_data_url")
+        val screenshotCaption = res.optString("screenshot_caption").ifBlank {
+            "这是刚截取的手机画面（含 #1..#N 编号与网格/放大图），请结合画面继续执行下一步。"
+        }
         res.remove("screenshot_data_url")
         res.remove("screenshot_caption")
-        if (closed.get()) return
+        if (closed.get()) return@withLock
+        // Phone Agent 3.0 parity: attach tool screenshot as native multimodal input_image instead of dropping it!
+        if (screenshotUrl.isNotBlank()) {
+            ws?.send(
+                JSONObject().put("type", "conversation.item.create").put(
+                    "item", JSONObject()
+                        .put("type", "message")
+                        .put("role", "user")
+                        .put("content", JSONArray()
+                            .put(JSONObject().put("type", "input_text").put("text", screenshotCaption))
+                            .put(JSONObject().put("type", "input_image").put("image_url", screenshotUrl))
+                        )
+                ).toString()
+            )
+            listener.onDebugLog("out", "tool.screenshot", "attached image for $name")
+        }
         ws?.send(JSONObject().put("type", "conversation.item.create").put(
             "item", JSONObject().put("type", "function_call_output").put("call_id", callId).put("output", res.toString())
         ).toString())
@@ -208,7 +232,7 @@ class OpenAiRealtimeAdapter(
     override fun sendAudioPcm16(pcm16k: ByteArray) {
         if (closed.get() || pcm16k.isEmpty()) return
         val up = PcmResampler.resampleMonoPcm16(pcm16k, 16000, providerRate)
-        ws?.send(JSONObject().put("type", "input_audio_buffer.append").put("audio", Base64.encodeToString(up, Base64.NO_WRAP)).toString())
+        ws?.send(JSONObject().put("type", "input_audio_buffer.append").put("audio", Base64.getEncoder().encodeToString(up)).toString())
     }
 
     override fun sendText(text: String) {

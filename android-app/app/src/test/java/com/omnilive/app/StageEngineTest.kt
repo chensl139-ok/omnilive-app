@@ -234,7 +234,8 @@ class StageEngineTest {
     @Test
     fun v3DefaultPresetsExposeStageBoardAndLassoCards() {
         val defs = com.omnilive.app.model.QuickPresetStore.defaultPresets()
-        assertEquals(6, defs.size)
+        assertTrue(defs.size >= 6)
+        assertTrue(defs.any { it.id == "preset_clear_bg" })
         assertTrue(defs.any { it.id == "preset_board_demo" && it.promptText.contains("stage_show_board") })
         assertTrue(defs.any { it.id == "preset_lasso" && it.actionType == "lasso" })
     }

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -40,10 +41,15 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
                 holder.container.gravity = Gravity.START
                 holder.bubble.setBackgroundResource(R.drawable.bg_bubble_action)
                 val (badge, colorInt) = when (item.status) {
-                    "done" -> "AGENT · 已执行" to DesignTokens.EMERALD
-                    "denied", "blocked" -> "GUARD · 已拦截" to DesignTokens.GOLD_CHAMPAGNE
-                    "error", "timeout" -> "AGENT · 未命中" to DesignTokens.CRIMSON
-                    else -> "AGENT · 执行中" to DesignTokens.SAPPHIRE
+                    "done" -> "AGENT ✓ 已验证" to DesignTokens.EMERALD
+                    "denied", "blocked" -> "GUARD 🛡 已拦截" to DesignTokens.GOLD_CHAMPAGNE
+                    "error", "timeout" -> "AGENT ! 需修正" to DesignTokens.CRIMSON
+                    else -> "AGENT ⚡ 执行中" to DesignTokens.SAPPHIRE
+                }
+                holder.accentRail.visibility = View.VISIBLE
+                holder.accentRail.background = GradientDrawable().apply {
+                    setColor(colorInt)
+                    cornerRadius = 6f
                 }
                 holder.role.text = "$badge  ·  ${item.tsText}"
                 holder.role.setTextColor(colorInt)
@@ -51,7 +57,7 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
                 holder.body.textSize = 13.5f
                 if (item.detail.isNotBlank()) {
                     holder.detail.visibility = View.VISIBLE
-                    holder.detail.text = item.detail.take(108)
+                    holder.detail.text = item.detail.take(120)
                 } else {
                     holder.detail.visibility = View.GONE
                 }
@@ -60,6 +66,7 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
             "user" -> {
                 holder.container.gravity = Gravity.END
                 holder.bubble.setBackgroundResource(R.drawable.bg_bubble_user)
+                holder.accentRail.visibility = View.GONE
                 holder.role.text = "YOU  ·  ${item.tsText}"
                 holder.role.setTextColor(0xBBE2E8F0.toInt())
                 holder.body.text = item.text
@@ -70,6 +77,7 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
             else -> {
                 holder.container.gravity = Gravity.START
                 holder.bubble.setBackgroundResource(R.drawable.bg_bubble_ai)
+                holder.accentRail.visibility = View.GONE
                 holder.role.text = if (item.isFinal) "OMNILIVE  ·  ${item.tsText}" else "OMNILIVE  ·  回复中..."
                 holder.role.setTextColor(DesignTokens.GOLD_CHAMPAGNE)
                 holder.body.text = item.text
@@ -93,6 +101,7 @@ class TranscriptAdapter : RecyclerView.Adapter<TranscriptAdapter.VH>() {
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val container: LinearLayout = v.findViewById(R.id.msgContainer)
         val bubble: LinearLayout = v.findViewById(R.id.msgBubble)
+        val accentRail: View = v.findViewById(R.id.msgAccentRail)
         val role: TextView = v.findViewById(R.id.msgRole)
         val body: TextView = v.findViewById(R.id.msgBody)
         val detail: TextView = v.findViewById(R.id.msgDetail)

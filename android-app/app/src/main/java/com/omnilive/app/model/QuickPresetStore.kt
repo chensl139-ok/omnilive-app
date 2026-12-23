@@ -92,26 +92,27 @@ class QuickPresetStore(private val storageFile: File) {
     companion object {
         fun defaultPresets(): List<QuickPreset> = listOf(
             QuickPreset(
-                id = "preset_camera",
-                emoji = "👁️",
-                title = "镜头实时问答",
-                subtitle = "直推 VP8 实时视觉流，指哪问哪",
-                actionType = "camera",
+                id = "preset_clear_bg",
+                emoji = "🧹",
+                title = "一键清后台",
+                subtitle = "安全强停，通话不断",
+                actionType = "prompt",
+                promptText = "帮我一键清理手机后台，保留 OmniLive。",
                 builtIn = true
             ),
             QuickPreset(
-                id = "preset_screen",
-                emoji = "🖥️",
-                title = "共享屏幕协作",
-                subtitle = "自动横竖屏 8fps，边看边聊",
-                actionType = "screen",
+                id = "preset_camera",
+                emoji = "👁️",
+                title = "视觉实时问答",
+                subtitle = "实时镜头，指哪问哪",
+                actionType = "camera",
                 builtIn = true
             ),
             QuickPreset(
                 id = "preset_board_demo",
                 emoji = "🧮",
-                title = "AI 白板讲题演示",
-                subtitle = "公式推导与 Mermaid 流程图",
+                title = "AI 交互白板",
+                subtitle = "公式图表，边画边讲",
                 actionType = "prompt",
                 promptText = "请调用 stage_show_board 打开交互白板，用清晰的 LaTeX 公式简短讲一下欧拉公式和傅里叶变换的核心思想，并附上一张 Mermaid 流程图，同时用自然口语给我讲一遍。",
                 builtIn = true
@@ -120,26 +121,43 @@ class QuickPresetStore(private val storageFile: File) {
                 id = "preset_lasso",
                 emoji = "✏️",
                 title = "圈画屏幕提问",
-                subtitle = "任意界面手绘圈选，开口即答",
+                subtitle = "跨屏手绘，一圈即答",
                 actionType = "lasso",
+                builtIn = true
+            ),
+            QuickPreset(
+                id = "preset_calc_kill",
+                emoji = "🔢",
+                title = "算题并杀后台",
+                subtitle = "计算器连点后自动强停",
+                actionType = "prompt",
+                promptText = "帮我打开计算器，用 phone_tap_sequence 连续算出 78 加 22 等于多少，告诉我结果后再把计算器后台杀掉。",
+                builtIn = true
+            ),
+            QuickPreset(
+                id = "preset_settings_bt",
+                emoji = "🔍",
+                title = "设置搜索蓝牙",
+                subtitle = "自动聚焦搜索并提交",
+                actionType = "prompt",
+                promptText = "帮我打开手机设置，在搜索框输入蓝牙并搜索。",
+                builtIn = true
+            ),
+            QuickPreset(
+                id = "preset_screen",
+                emoji = "🖥️",
+                title = "共享屏幕协作",
+                subtitle = "横竖屏自适应 8fps",
+                actionType = "screen",
                 builtIn = true
             ),
             QuickPreset(
                 id = "preset_hok",
                 emoji = "🎮",
                 title = "游戏托管领礼包",
-                subtitle = "3倍狙击点控，自动防误氪",
+                subtitle = "3倍狙击点控，防误氪",
                 actionType = "prompt",
                 promptText = "帮我打开王者荣耀，点开始游戏进入大厅，关掉弹窗，去邮件、活动和战令免费区领每日礼包，注意不要点任何付费充值。",
-                builtIn = true
-            ),
-            QuickPreset(
-                id = "preset_settings_demo",
-                emoji = "🔍",
-                title = "自动查系统信息",
-                subtitle = "滚动查找设置项，一触直达",
-                actionType = "prompt",
-                promptText = "帮我打开手机设置，自动往下滚动找到「关于手机」或「我的设备」并点进去，念一下手机型号和系统版本。",
                 builtIn = true
             )
         )

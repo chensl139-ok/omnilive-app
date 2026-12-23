@@ -91,7 +91,7 @@ public struct SetupWizardSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("SYSTEM READINESS · v3.1")
+                    Text("SYSTEM READINESS · v4.0")
                         .font(.system(size: 10.5, weight: .bold))
                         .tracking(1.5)
                         .foregroundColor(OmniTheme.goldChampagne)

@@ -92,8 +92,9 @@ public final class OpenAiRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
                 "turn_detection": ["type": "server_vad"]
             ]
         }
-        if !settings.instructions.isEmpty { sessObj["instructions"] = settings.instructions }
-        if phoneControlEnabled { sessObj["tools"] = IosPhoneToolCatalog.openAiToolsJson() }
+        let inst = AgentPromptBuilder.buildInstructions(baseInstructions: settings.instructions, phoneControlEnabled: phoneControlEnabled)
+        if !inst.isEmpty { sessObj["instructions"] = inst }
+        sessObj["tools"] = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: phoneControlEnabled)
         sendJson(["type": "session.update", "session": sessObj])
 
         delegate?.onSessionReady(SessionReadyInfo(
@@ -157,7 +158,16 @@ public final class OpenAiRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
             if !cid.isEmpty && !name.isEmpty {
                 Task {
                     let args = (rawArgs.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-                    let res = await (self.delegate?.executePhoneTool(name: name, args: args) ?? ["ok": false])
+                    var res = await (self.delegate?.executePhoneTool(name: name, args: args) ?? ["ok": false])
+                    if let shot = res.removeValue(forKey: "screenshot_data_url") as? String, !shot.isEmpty {
+                        let caption = (res.removeValue(forKey: "screenshot_caption") as? String) ?? "这是工具返回的手机画面，请继续下一步。"
+                        self.sendJson(["type": "conversation.item.create", "item": ["type": "message", "role": "user", "content": [
+                            ["type": "input_text", "text": caption],
+                            ["type": "input_image", "image_url": shot]
+                        ]]])
+                    } else {
+                        res.removeValue(forKey: "screenshot_caption")
+                    }
                     let outStr = (try? JSONSerialization.data(withJSONObject: res)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                     self.sendJson(["type": "conversation.item.create", "item": ["type": "function_call_output", "call_id": cid, "output": outStr]])
                     self.sendJson(["type": "response.create"])

@@ -110,11 +110,12 @@ class StorageAndPresetTest {
         val file = File(tmpDir.root, "presets.json")
         val store = QuickPresetStore(file)
         val defaults = store.listPresets()
-        assertEquals(6, defaults.size)
+        val baseCount = QuickPresetStore.defaultPresets().size
+        assertEquals(baseCount, defaults.size)
 
         val custom = QuickPreset("c1", "🗺️", "高德回家", "一键开启回家导航", "prompt", "打开高德地图导航回家")
         store.upsertPreset(custom)
-        assertEquals(7, QuickPresetStore(file).listPresets().size)
+        assertEquals(baseCount + 1, QuickPresetStore(file).listPresets().size)
 
         // Update existing custom preset
         store.upsertPreset(custom.copy(title = "高德回公司"))
@@ -123,7 +124,7 @@ class StorageAndPresetTest {
 
         // Delete & reset
         store.deletePreset("c1")
-        assertEquals(6, store.listPresets().size)
+        assertEquals(baseCount, store.listPresets().size)
         store.resetDefaults()
         assertEquals(QuickPresetStore.defaultPresets().size, store.listPresets().size)
     }

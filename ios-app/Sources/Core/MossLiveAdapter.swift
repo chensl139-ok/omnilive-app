@@ -20,6 +20,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     private var activeTurnId = "turn"
     private var seenCallIds = Set<String>()
     private var sessionEstablished = false
+    private var socketReadyForMedia = false
     private var attempt = 0
     private var reconnectAttempt = 0
     private var lastMicEnabled = true
@@ -66,6 +67,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
 
     private func openSocket() {
         guard !closed, let url = buildWsUrl() else { return }
+        socketReadyForMedia = false
         mediaInitialized = false
         taggedV1 = false
         delegate?.onStatusChanged(state: "connecting", detail: "正在连接 MOSS-Live (\(settings.model))...")
@@ -89,6 +91,8 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     }
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        guard webSocketTask === self.task else { return }
+        socketReadyForMedia = false
         if !closed {
             if sessionEstablished && closeCode != .normalClosure && scheduleReconnect(reason: "连接异常中断 (code \(closeCode.rawValue))") {
                 return
@@ -99,6 +103,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error = error, !closed else { return }
+        if task === self.task { socketReadyForMedia = false }
         let httpResp = task.response as? HTTPURLResponse
         let statusCode = httpResp?.statusCode ?? 0
         let trace = httpResp?.value(forHTTPHeaderField: "x-trace-id") ?? ""
@@ -227,6 +232,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
             }
             let wasReconnect = sessionEstablished
             sessionEstablished = true
+            socketReadyForMedia = true
             reconnectAttempt = 0
             sendJson(["action": "mic_state", "enabled": lastMicEnabled])
             if wasReconnect, lastVideoEnabled, let src = lastVideoSource {
@@ -331,13 +337,9 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
         if !settings.personaName.isEmpty {
             sess["persona"] = ["name": settings.personaName]
         }
-        var inst = settings.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        inst += "\n你具备原生实时视觉理解能力（实时摄像头 H.264 / ReplayKit 全屏共享 / 圈画提问截图）以及离线交互白板与决策卡能力：遇到讲题、数学公式推导（LaTeX）、流程图（```mermaid）、写代码或做表格总结时，主动调用 stage_show_board 弹出白板边展边讲；需要多选拍板时调用 stage_prompt_user 弹出交互决策卡。"
-        if phoneControlEnabled {
-            inst += "\n同时你可以调用工具在 iPhone 上打开应用、打开链接、复制文本或运行 Apple 快捷指令；触发敏感操作时先简短提示用户在屏幕上点允许或口头说允许。"
-        }
+        let inst = AgentPromptBuilder.buildInstructions(baseInstructions: settings.instructions, phoneControlEnabled: phoneControlEnabled)
         sess["tools"] = IosPhoneToolCatalog.mossToolsJson(includePhoneTools: phoneControlEnabled)
-        if !inst.isEmpty { sess["instructions"] = String(inst.prefix(16000)) }
+        if !inst.isEmpty { sess["instructions"] = inst }
         let validLangs = Set(["zh","en","ja","ko","de","fr","es","ru","it","pt","tr","el","id","ms","auto"])
         if validLangs.contains(settings.replyLanguage) {
             sess["reply_language"] = settings.replyLanguage
@@ -397,7 +399,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     }
 
     public func sendAudioPcm16(_ pcm16k: Data) {
-        guard !closed, !pcm16k.isEmpty, let ws = task else { return }
+        guard !closed, socketReadyForMedia, !pcm16k.isEmpty, let ws = task else { return }
         var frame = Data(capacity: 1 + pcm16k.count)
         if taggedV1 { frame.append(0x00) }
         frame.append(pcm16k)
@@ -405,7 +407,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     }
 
     public func sendVideoEncoded(source: String, captureSamples: UInt64, keyFrame: Bool, encoded: Data) {
-        guard !closed, !isInterpret, negotiatedVideo != nil, !encoded.isEmpty, let ws = task else { return }
+        guard !closed, socketReadyForMedia, !isInterpret, negotiatedVideo != nil, !encoded.isEmpty, let ws = task else { return }
         var frame = Data(capacity: 10 + encoded.count)
         frame.append(source == "screen" ? 0x06 : 0x05)
         var le = captureSamples.littleEndian
@@ -417,6 +419,7 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
 
     public func setMicState(_ enabled: Bool) {
         lastMicEnabled = enabled
+        guard socketReadyForMedia else { return }
         sendJson(["action": "mic_state", "enabled": enabled])
     }
 

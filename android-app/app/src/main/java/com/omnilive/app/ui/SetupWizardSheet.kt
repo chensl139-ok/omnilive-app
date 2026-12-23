@@ -75,7 +75,7 @@ object SetupWizardSheet {
         }
 
         box.addView(DesignTokens.sheetDragHandle(activity))
-        box.addView(DesignTokens.sheetEyebrow(activity, "SYSTEM READINESS · v3.1"))
+        box.addView(DesignTokens.sheetEyebrow(activity, "SYSTEM READINESS · v4.0"))
         box.addView(DesignTokens.sheetTitle(activity, "OmniLive 环境就绪检查"))
         box.addView(DesignTokens.sheetSubtitle(activity, "完成以下 4 项核心配置，即可全开灵动胶囊、跨 App 圈画提问、AI 交互白板与高精度操控。"))
 

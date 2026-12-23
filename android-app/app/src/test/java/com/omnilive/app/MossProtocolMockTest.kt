@@ -41,6 +41,7 @@ class MossProtocolMockTest {
         val port: Int get() = server.localPort
         @Volatile private var running = true
         val wsAcceptCount = AtomicInteger(0)
+        val binaryBeforeTextCount = AtomicInteger(0)
 
         init {
             thread(name = "MockServer-$port", isDaemon = true) {
@@ -75,10 +76,15 @@ class MossProtocolMockTest {
                     out.flush()
                     val connIndex = wsAcceptCount.incrementAndGet()
                     val conn = WsConn(sock, out, connIndex)
+                    var sawTextOnConn = false
                     while (running && !sock.isClosed) {
                         val frame = readWsFrame(inp) ?: break
                         if (frame.first == 0x8) break // close frame
+                        if (frame.first == 0x2 && !sawTextOnConn) {
+                            binaryBeforeTextCount.incrementAndGet()
+                        }
                         if (frame.first == 0x1) {
+                            sawTextOnConn = true
                             wsHandler.invoke(conn, String(frame.second, Charsets.UTF_8))
                         }
                     }
@@ -308,10 +314,26 @@ class MossProtocolMockTest {
             }, httpClient = httpClient)
 
             adapter.connect()
-            assertTrue("Expected reconnecting state", sawReconnecting.await(5, TimeUnit.SECONDS))
-            assertTrue("Expected automatic reconnect to succeed", reconnectedLatch.await(6, TimeUnit.SECONDS))
-            assertEquals(2, readyCount.get())
-            adapter.close()
+            // Hammer audio frames continuously across connect & reconnect to prove binary PCM
+            // NEVER races ahead of attach_session (prevents MOSS code=1008 Invalid attach request).
+            val audioStop = java.util.concurrent.atomic.AtomicBoolean(false)
+            val audioPump = thread(isDaemon = true) {
+                val frame = ByteArray(640) { 0x01 }
+                while (!audioStop.get()) {
+                    adapter.sendAudioPcm16(frame)
+                    Thread.sleep(15)
+                }
+            }
+            try {
+                assertTrue("Expected reconnecting state", sawReconnecting.await(5, TimeUnit.SECONDS))
+                assertTrue("Expected automatic reconnect to succeed", reconnectedLatch.await(6, TimeUnit.SECONDS))
+                assertEquals(2, readyCount.get())
+                assertEquals("Binary audio must never precede attach_session on reconnect", 0, srv.binaryBeforeTextCount.get())
+            } finally {
+                audioStop.set(true)
+                audioPump.join(500)
+                adapter.close()
+            }
         }
     }
 

@@ -56,12 +56,11 @@ public final class GeminiLiveAdapter: NSObject, LiveProviderAdapter, URLSessionW
             "inputAudioTranscription": [:],
             "outputAudioTranscription": [:]
         ]
-        if !settings.instructions.isEmpty {
-            setup["systemInstruction"] = ["parts": [["text": settings.instructions]]]
+        let inst = AgentPromptBuilder.buildInstructions(baseInstructions: settings.instructions, phoneControlEnabled: phoneControlEnabled)
+        if !inst.isEmpty {
+            setup["systemInstruction"] = ["parts": [["text": inst]]]
         }
-        if phoneControlEnabled {
-            setup["tools"] = IosPhoneToolCatalog.geminiToolsJson()
-        }
+        setup["tools"] = IosPhoneToolCatalog.geminiToolsJson(includePhoneTools: phoneControlEnabled)
         sendJson(["setup": setup])
     }
 

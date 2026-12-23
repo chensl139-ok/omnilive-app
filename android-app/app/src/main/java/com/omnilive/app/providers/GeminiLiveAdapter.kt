@@ -1,6 +1,5 @@
 package com.omnilive.app.providers
 
-import android.util.Base64
 import com.omnilive.app.model.ProviderSettings
 import com.omnilive.app.phone.PhoneAgentController
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +16,7 @@ import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,12 +24,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GeminiLiveAdapter(
     private val settings: ProviderSettings,
     private val phoneControlEnabled: Boolean,
-    private val listener: LiveAdapterListener
+    private val listener: LiveAdapterListener,
+    httpClient: OkHttpClient? = null
 ) : LiveProviderAdapter {
 
     override val providerId: String = "gemini_live"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val client = httpClient ?: OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
     @Volatile private var ws: WebSocket? = null
     private val closed = AtomicBoolean(false)
     private var turnSeq = 0
@@ -64,12 +65,11 @@ class GeminiLiveAdapter(
                     })
                     put("inputAudioTranscription", JSONObject())
                     put("outputAudioTranscription", JSONObject())
-                    if (settings.instructions.isNotBlank()) {
-                        put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", settings.instructions))))
+                    val inst = AgentPromptBuilder.buildInstructions(settings.instructions, phoneControlEnabled)
+                    if (inst.isNotBlank()) {
+                        put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", inst))))
                     }
-                    if (phoneControlEnabled) {
-                        put("tools", PhoneAgentController.geminiToolsJson())
-                    }
+                    put("tools", PhoneAgentController.geminiToolsJson(includePhoneTools = phoneControlEnabled))
                 }
                 webSocket.send(JSONObject().put("setup", setup).toString())
                 listener.onDebugLog("out", "setup", "model=$model")
@@ -130,7 +130,7 @@ class GeminiLiveAdapter(
                 val p = parts.optJSONObject(i) ?: continue
                 val inline = p.optJSONObject("inlineData")
                 if (inline != null && inline.optString("mimeType").startsWith("audio/")) {
-                    val pcm = Base64.decode(inline.optString("data"), Base64.DEFAULT)
+                    val pcm = Base64.getDecoder().decode(inline.optString("data"))
                     listener.onStatusChanged("speaking", "Gemini 回复中...")
                     listener.onAudioChunk(pcm, 24000, currentRunId, currentRunId, UUID.randomUUID().toString().take(8), false)
                 }
@@ -173,7 +173,7 @@ class GeminiLiveAdapter(
         if (closed.get() || pcm16k.isEmpty()) return
         val chunk = JSONObject()
             .put("mimeType", "audio/pcm;rate=16000")
-            .put("data", Base64.encodeToString(pcm16k, Base64.NO_WRAP))
+            .put("data", Base64.getEncoder().encodeToString(pcm16k))
         ws?.send(JSONObject().put("realtimeInput", JSONObject().put("mediaChunks", JSONArray().put(chunk))).toString())
     }
 
@@ -181,7 +181,7 @@ class GeminiLiveAdapter(
         if (closed.get() || jpegBytes.isEmpty()) return
         val chunk = JSONObject()
             .put("mimeType", "image/jpeg")
-            .put("data", Base64.encodeToString(jpegBytes, Base64.NO_WRAP))
+            .put("data", Base64.getEncoder().encodeToString(jpegBytes))
         ws?.send(JSONObject().put("realtimeInput", JSONObject().put("mediaChunks", JSONArray().put(chunk))).toString())
     }
 

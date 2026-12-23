@@ -106,10 +106,10 @@ class SessionCoordinatorTest {
         assertFalse(coord.current.showStageBoardMiniBar)
 
         // Camera & Screen share telemetry + orb sizing
-        assertEquals(168, coord.current.orbSizeDp)
+        assertEquals(172, coord.current.orbSizeDp)
         coord.setCameraState(active = true, liveStreaming = true, statsBadge = "● VP8 · 8fps")
         assertEquals(VisionSource.CAMERA, coord.current.visionSource)
-        assertEquals(86, coord.current.orbSizeDp)
+        assertEquals(80, coord.current.orbSizeDp)
         assertTrue(coord.current.showTranscripts)
 
         coord.setCameraState(active = false, liveStreaming = false)
@@ -127,11 +127,20 @@ class SessionCoordinatorTest {
         coord.beginConnecting("moss_live", "moss-live-1.1", true)
         coord.onSessionReady()
 
-        val rec = PhoneActionRecord(toolName = "tap", summary = "点击「确认」", status = "done", detail = "(540, 1200)", actionId = "act1")
-        coord.onPhoneActionLogged(rec)
+        val recRunning = PhoneActionRecord(toolName = "phone_kill_app", summary = "强行停止后台：计算器", status = "running", detail = "执行中", actionId = "act1")
+        coord.onPhoneActionLogged(recRunning)
         assertEquals(1, coord.current.transcripts.size)
+        assertTrue(coord.current.activeAgentRunning)
+        assertTrue(coord.current.showAgentLiveBar)
+        assertEquals(1, coord.current.activeAgentStepCount)
+
+        val rec = PhoneActionRecord(toolName = "phone_kill_app", summary = "强行停止后台：计算器", status = "done", detail = "已验证停止", actionId = "act1")
+        coord.onPhoneActionLogged(rec)
+        assertEquals(1, coord.current.transcripts.size) // updated in-place!
+        assertFalse(coord.current.activeAgentRunning)
+        assertEquals(1, coord.current.activeAgentStepCount)
         assertEquals("action", coord.current.transcripts[0].role)
-        assertTrue(coord.current.bannerText!!.contains("点击「确认」"))
+        assertTrue(coord.current.bannerText!!.contains("强行停止后台：计算器"))
 
         // Replay blocked while live
         val dummySession = SavedSession("s1", "moss_live", "MOSS-Live", "moss-live-1.1", 1000L, 10, 10.0, 0.0, emptyList())

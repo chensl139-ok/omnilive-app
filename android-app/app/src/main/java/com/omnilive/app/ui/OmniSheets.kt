@@ -205,7 +205,10 @@ object OmniSheets {
         configStore: AppConfigStore,
         mossVoices: List<VoiceItem>,
         onVoicesSynced: (List<VoiceItem>) -> Unit,
-        onSaved: (ProviderSettings, Boolean) -> Unit
+        onSaved: (ProviderSettings, Boolean) -> Unit,
+        onOpenSetupWizard: (() -> Unit)? = null,
+        onOpenHistory: (() -> Unit)? = null,
+        onOpenLogs: (() -> Unit)? = null
     ) {
         val spec = ProviderCatalog.byId(providerId)
         val cur = configStore.getSettings(providerId)
@@ -265,6 +268,39 @@ object OmniSheets {
         box.addView(DesignTokens.sheetEyebrow(activity, "ENGINE CONFIGURATION · LOCAL ONLY"))
         box.addView(DesignTokens.sheetTitle(activity, "${spec.name} 参数配置"))
         box.addView(DesignTokens.sheetSubtitle(activity, "密钥与偏好严格加密保存在本机，安装包绝不内置任何 API Key。"))
+
+        if (onOpenSetupWizard != null || onOpenHistory != null || onOpenLogs != null) {
+            val utilRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = DesignTokens.dp(activity, 10) }
+            }
+            fun addUtilBtn(title: String, tint: Int, cb: (() -> Unit)?) {
+                if (cb == null) return
+                utilRow.addView(TextView(activity).apply {
+                    text = title
+                    textSize = 11.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setTextColor(tint)
+                    setPadding(DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 9), DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 9))
+                    background = DesignTokens.glassPill(activity, 0xE6111829.toInt(), DesignTokens.BORDER_HAIRLINE, 12f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (utilRow.childCount > 0) marginStart = DesignTokens.dp(activity, 6)
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        cb()
+                    }
+                })
+            }
+            addUtilBtn("环境检查", DesignTokens.GOLD_CHAMPAGNE, onOpenSetupWizard)
+            addUtilBtn("会话历史", DesignTokens.TEXT_PLATINUM, onOpenHistory)
+            addUtilBtn("协议日志", DesignTokens.SAPPHIRE, onOpenLogs)
+            box.addView(utilRow)
+        }
 
         addLabel(if (providerId == "moss_live") "平台 / API URL" else "WebSocket URL")
         val etUrl = addInput(if (providerId == "moss_live") cur.platformUrl else cur.wsUrl, "https://platform.moss.cn/ 或 wss://...")
@@ -763,7 +799,7 @@ object OmniSheets {
         val (scroll, box) = makeSheetContainer(activity)
         val a11yOk = OmniAccessibilityService.isConnected()
 
-        box.addView(DesignTokens.sheetEyebrow(activity, "PHONE AGENT & SAFETY GUARD · v3.1"))
+        box.addView(DesignTokens.sheetEyebrow(activity, "PHONE AGENT 3.0 & SAFETY GUARD · v4.0"))
         box.addView(DesignTokens.sheetTitle(activity, "AI 手机操控与安全中心"))
 
         val statusCard = LinearLayout(activity).apply {
@@ -791,7 +827,7 @@ object OmniSheets {
             setTextColor(if (a11yOk) DesignTokens.EMERALD else DesignTokens.GOLD_CHAMPAGNE)
         })
         statusCard.addView(TextView(activity).apply {
-            text = "支付/充值/密码硬护栏 · PasteGuard 剪贴板防污染 · 喊「停」秒级急停 · 3倍狙击坐标精校 均已常驻守护。"
+            text = "确定性杀后台（自身与桌面红线保护）· 支付/卸载硬护栏 · PasteGuard · 防死循环引擎 · 3倍狙击坐标精校 均已常驻守护。"
             textSize = 11.5f
             setTextColor(DesignTokens.TEXT_MUTED)
             setLineSpacing(DesignTokens.dpF(activity, 2f), 1f)
@@ -954,6 +990,83 @@ object OmniSheets {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = DesignTokens.dp(activity, 12) }
         })
+        dialog.setContentView(scroll)
+        dialog.show()
+    }
+
+    /**
+     * Unified All-Scenes & Custom Preset Drawer (keeps Home screen serene with Top-4 cards only).
+     */
+    fun showAllPresetsSheet(
+        activity: AppCompatActivity,
+        presetStore: QuickPresetStore,
+        onLaunch: (QuickPreset) -> Unit,
+        onChanged: () -> Unit
+    ) {
+        val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
+        val (scroll, box) = makeSheetContainer(activity)
+        box.addView(DesignTokens.sheetEyebrow(activity, "QUICK SCENES & AGENT PRESETS"))
+        box.addView(DesignTokens.sheetTitle(activity, "全部快捷场景"))
+        box.addView(DesignTokens.sheetSubtitle(activity, "点击立即触发，长按可编辑或删除；前 4 项自动呈现在极简首页。"))
+
+        box.addView(DesignTokens.actionButton(
+            ctx = activity,
+            title = "+ 新建自定义场景",
+            bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, 14f),
+            textColor = DesignTokens.GOLD_CHAMPAGNE,
+            bold = true,
+            topMarginDp = 0
+        ).apply {
+            setOnClickListener {
+                dialog.dismiss()
+                showPresetEditor(activity, presetStore, null) { onChanged() }
+            }
+        })
+
+        for (p in presetStore.listPresets()) {
+            val visual = DesignTokens.presetVisualSpec(p)
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = DesignTokens.glassCard(activity, 16f, visual.borderTint)
+                setPadding(DesignTokens.dp(activity, 13), DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 13), DesignTokens.dp(activity, 12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = DesignTokens.dp(activity, 10) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onLaunch(p)
+                }
+                setOnLongClickListener {
+                    dialog.dismiss()
+                    showPresetEditor(activity, presetStore, p) { onChanged() }
+                    true
+                }
+            }
+            card.addView(DesignTokens.iconSquircle(activity, visual.iconRes, visual.tintColor, visual.badgeFillColor, 34, 17))
+            val txtCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = DesignTokens.dp(activity, 12)
+                }
+            }
+            txtCol.addView(TextView(activity).apply {
+                text = p.title
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(DesignTokens.TEXT_PLATINUM)
+            })
+            txtCol.addView(TextView(activity).apply {
+                text = p.subtitle.ifBlank { p.promptText.take(36) }
+                textSize = 11.5f
+                setTextColor(DesignTokens.TEXT_MUTED)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            card.addView(txtCol)
+            box.addView(card)
+        }
         dialog.setContentView(scroll)
         dialog.show()
     }

@@ -7,13 +7,13 @@
 原生直连 **MOSS-Live / Gemini Live / OpenAI Realtime / 通义千问 Qwen-Omni / 豆包 Realtime / 自定义 WSS**  
 「曜石钛金 · 极光玻璃」视觉体系 · UDF/MVVM 单向数据流架构 · 离线 KaTeX/Mermaid 交互白板 · 跨 App 灵动胶囊与鎏金圈画 · 高精度 AI 手机操控
 
-[![Version](https://img.shields.io/badge/release-v3.1.0-E5C98B?style=flat-square)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
+[![Version](https://img.shields.io/badge/release-v4.0.0-E5C98B?style=flat-square)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![Android](https://img.shields.io/badge/Android-Kotlin%20UDF%20APK-34D399?style=flat-square&logo=android&logoColor=white)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20%2B%20ReplayKit%20IPA-60A5FA?style=flat-square&logo=apple&logoColor=white)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
-[![Tests](https://img.shields.io/badge/Tests-79%20Passed-2DD4BF?style=flat-square)](#源码编译与自动化测试)
+[![Tests](https://img.shields.io/badge/Tests-114%20Passed-2DD4BF?style=flat-square)](#源码编译与自动化测试)
 [![Zero Key](https://img.shields.io/badge/Security-Zero%20Embedded%20API%20Keys-F59E0B?style=flat-square)](#安全与隐私说明)
 
-[下载 v3.1.0 安装包 (Android APK / iOS IPA)](https://github.com/chensl139-ok/omnilive-app/releases/latest) · [实机视觉效果](#实机视觉与交互效果) · [v3.1 视觉与架构升级](#v310-旗舰视觉与架构升级) · [技术架构](#udf--mvvm-双端架构) · [安装指南](#安装与使用指南)
+[下载 v4.0.0 安装包 (Android APK / iOS IPA)](https://github.com/chensl139-ok/omnilive-app/releases/latest) · [实机视觉效果](#实机视觉与交互效果) · [v4.0 核心升级](#v400-极简旗舰界面--phone-agent-30-与点按精度-30) · [技术架构](#udf--mvvm-双端架构) · [安装指南](#安装与使用指南)
 
 </div>
 
@@ -21,32 +21,32 @@
 
 ## 实机视觉与交互效果
 
-### 1. 「曜石钛金 · 极光玻璃」旗舰视觉（Redmi K70 Pro · Android 16 实机截图）
+### 1. 「曜石钛金 · 极简交互」v4.0 实机效果（Redmi K70 Pro · HyperOS 3 / Android 16）
 
 <div align="center">
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/images/v310-home-obsidian.png" alt="OmniLive v3.1 曜石钛金主界面" width="250" /><br />
-      <sub><b>曜石钛金主界面 & 极光折射球 2.0</b><br/>钛金刻度轨道环、矢量 Bento 场景卡（零 Emoji 杂乱）、悬浮磨砂底部胶囊 Dock</sub>
+      <img src="docs/images/v400-home-minimal.png" alt="OmniLive v4.0 极简曜石主界面" width="250" /><br />
+      <sub><b>极简曜石主界面 & 状态自适应 Dock</b><br/>首页减重 60%+：3 元素极简顶栏、176dp 极光球、2×2 核心场景卡与居中「开始对话」大胶囊</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/images/v310-stage-board-svg.png" alt="离线 AI 交互白板 KaTeX 与 Mermaid SVG" width="250" /><br />
-      <sub><b>离线 AI 交互白板（KaTeX + Mermaid SVG）</b><br/>纯离线渲染 LaTeX 公式卡片与自动引号修复深色 Mermaid 矢量流程图</sub>
+      <img src="docs/images/v400-agent-live-timeline.png" alt="Phone Agent 3.0 实况任务栏与步骤时间线" width="250" /><br />
+      <sub><b>Phone Agent 3.0 实况任务流</b><br/>顶部执行状态条 + 左轨 emerald 验证卡（7/7 连续点按 + 强停闭环验证）+ 通话快捷指令</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/images/v310-live-call.png" alt="实时通话字幕流与矢量操作条" width="250" /><br />
-      <sub><b>全双工实时字幕流 & 矢量操作条</b><br/>实时字幕、可收起白板恢复栏、通话内音色秒切、相册识图与随时打断</sub>
+      <img src="docs/images/v400-stage-board.png" alt="离线 AI 交互白板 KaTeX 公式" width="250" /><br />
+      <sub><b>离线 AI 交互白板（KaTeX + Mermaid）</b><br/>纯离线渲染 LaTeX 公式卡片与深色 Mermaid 矢量流程图，通话中随时收起/展开</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/images/v310-stage-prompt.png" alt="AI 交互决策卡" width="250" /><br />
-      <sub><b>AI 交互决策卡（触控 + 口头免手选）</b><br/>01/02/03 鎏金编号卡片，支持点击或直接开口说「选第 1 个 / 取消」</sub>
+      <img src="docs/images/v400-provider-gateway.png" alt="6 大实时多模态引擎直连切换" width="250" /><br />
+      <sub><b>6 大实时多模态模型直连网关</b><br/>MOSS-Live / Gemini Live / OpenAI Realtime / Qwen-Omni / 豆包 / 自定义 WSS 统一工具调用</sub>
     </td>
     <td align="center" width="33%">
       <img src="docs/images/v310-dynamic-hud.png" alt="跨 App 单行灵动胶囊 HUD" width="250" /><br />
-      <sub><b>跨 App 曜石单行灵动胶囊 HUD</b><br/>4 柱实时音频律动条，圈画 / 清标 / 静音 / 打断 / 回App / 急停严格单行呈现</sub>
+      <sub><b>跨 App 曜石单行灵动胶囊 HUD</b><br/>4 柱实时音频律动条，圈画 / 静音 / 打断 / 回App / 急停严格单行呈现</sub>
     </td>
     <td align="center" width="33%">
       <img src="docs/images/v310-circle-to-ask.png" alt="跨 App 鎏金圈画提问 Circle-to-Ask" width="250" /><br />
@@ -79,19 +79,23 @@
 
 ---
 
-## v3.1.0 旗舰视觉与架构升级
+## v4.0.0 极简旗舰界面 · Phone Agent 3.0 与点按精度 3.0
 
-### 全量视觉重构（Obsidian Titanium & Liquid Aurora）
-- **曜石黑底与香槟钛金层次**：全面摒弃传统暗蓝卡片与杂乱系统 Emoji，采用纯黑曜石 OLED 景深画布（`#04060C`）、1px 顶部高光玻璃描边与香槟钛金（`#E5C98B`）主层级视觉语言。
-- **极光折射声纹球 2.0（`VoiceOrbView`）**：双端统一重构为 7 层光学渲染——精密 24 刻度钛金轨道环、动态声学波纹、三层反向谐波极光流体、曜石折射内核与左上光学月牙高光。
-- **矢量 Bento 启动台 & 悬浮磨砂 Dock**：所有场景卡采用定制矢量 Icon Squircle + 分类微标签（`VISION / SCREEN / BOARD / LASSO / AGENT / SYSTEM`），底部收拢为悬浮磨砂胶囊 Dock。
-- **体验细节精修**：
-  - 交互白板新增单趟非重叠词法 **Mermaid 自动引号预处理器（`sanitizeMermaidCode`）** 与 `suppressErrorRendering: true`，含公式/括号节点（如 `D[信号 f(t) 与每个频率做内积]`）100% 稳定渲染为深色矢量 SVG 流程图。
-  - 跨 App 灵动胶囊全按钮强制单行渲染（`isSingleLine = true`），6 按钮全开时「急停」零换行。
+### 1. 首页极简减负（Android & iOS 双端统一）
+- **视觉元素精简 60%+**：顶部收拢为 3 元素极简导航（模型切换胶囊 + 手机操控指示圆钮 + 设置），将「环境检查 / 会话历史 / 协议日志」收纳至设置面板快捷工具条。
+- **状态自适应底部 Dock**：待机态仅展示「历史 + 居中 `开始对话` 渐变大胶囊 + 键盘」三项核心入口（彻底消除 4 颗置灰不可用按钮），接通瞬间平滑切换为 5 键实况通话 Dock。
+- **实时任务中控条 & 左轨步骤卡**：操控执行期间实时流式展示 `STEP 01..N` 进度脉冲与一键「急停」，字幕流内以左轨验证卡清晰呈现工具状态与结果，并配备通话内一键快捷操控指令条。
 
-### 双端架构升级（Clean UDF + MVVM）
-- **Android 架构重构**：引入 **`core/DesignTokens.kt`**、**`core/OmniCallUiState.kt`**、**`core/SessionCoordinator.kt`**（纯 JVM 可单测 `StateFlow` / `SharedFlow` 状态机）与 **`core/OmniViewModel.kt`**，`MainActivity.kt` 从 1,276 行精简为 ~550 行纯声明式视图绑定层，配置变更不丢状态，彻底消除零散状态布尔位。
-- **iOS 架构同步升级**：新增 **`Sources/Core/CallSessionStore.swift`**（纯 Foundation 可单测 UDF 状态机）与 **`Sources/iOS/OmniTheme.swift`**（与 Android 像素级一致的曜石钛金 SwiftUI 设计系统）。
+### 2. Phone Agent 3.0（确定性杀后台与跨模型统一操控）
+- **确定性应用强停 (`phone_kill_app`)**：通过 `AppResolver`（80+ 中英文别名 + `PackageManager` 实时查询）解析包名，直达系统应用信息页定位「强行停止/结束运行」，自动识别二次确认弹窗（`button1`）、幂等短回路检测（已停则立即返回 `already_stopped`）并闭环校验按钮置灰与进程退出。
+- **零误杀确定性清后台 (`phone_clear_background`)**：支持 `keep_apps` 保留名单，内置不可绕过的自保护墙（硬拦截 `com.omnilive.app`、系统桌面、输入法、安全中心），并规避 HyperOS 层叠最近任务卡片遮挡误杀，实机验证清理后 **OmniLive 进程、无障碍服务与实况通话 100% 存活**。
+- **防死循环守卫 (`AgentLoopGuard`) & 跨厂商视觉回传统一**：检测连续停滞、A↔B 震荡并注入策略纠偏建议；统一 MOSS-Live / OpenAI Realtime / Qwen-Omni / Gemini Live 的工具串行锁（`toolMutex`）与最新截屏多模态回传，同时加固断线重连握手期间媒体帧竞态防护。
+
+### 3. 点按精度 3.0（Tap Precision 3.0 — 根治点偏与漏点）
+- **状态栏窗口隔离 & 全树无障碍优先**：过滤顶部状态栏与底部导航条 `TYPE_SYSTEM` 窗口，杜绝状态栏抢占前景应用窗口层，完整采集底部键盘/菜单栏全部可点击原生控件并按截图物理像素 1:1 归一化。
+- **符号别名与可点击加权 (`TapPrecisionEngine`)**：自动映射 `+↔加`、`=↔等于`、`×↔乘`、`÷↔除`、`AC↔清除`，单数字/符号防误匹配时间或算式串，原生可点击控件享有 `+30` 权重超越静态标题与 OCR。
+- **磁吸防偏移校准（Magnetic Snap）**：当视觉模型输出坐标轻微偏移到按钮边缘或死缝时，自动吸附至目标按钮几何中心（实机验证计算器边缘偏点 `(0.305, 0.780)` 精准磁吸至数字 `5` 中心 `(0.389, 0.749)`）；3D 游戏场景自动静默关闭，等距歧义间隙绝不乱猜。
+- **同屏极速连点 (`phone_tap_sequence`) & 控件文本指纹校验**：计算器等连续按键单轮工具调用一次完成（实机 `清除→7→8→+→2→2→=` **7/7 一次零误差命中**），通过无障碍文本/状态指纹根治微小画面变化误报未生效问题。
 
 ---
 
@@ -139,24 +143,24 @@ flowchart TB
 
 ### 方式一：直接下载安装包（推荐）
 
-前往 [**GitHub Releases**](https://github.com/chensl139-ok/omnilive-app/releases/latest) 下载 `v3.1.0` 最新版本：
+前往 [**GitHub Releases**](https://github.com/chensl139-ok/omnilive-app/releases/latest) 下载 `v4.0.0` 最新版本：
 
-1. **Android 手机**：下载 `OmniLive-android-v3.1.0.apk` 直接安装。
-   - 打开 App → 点击顶部盾牌图标进入「4 项环境就绪检查」或点右上角设置填入你的 API Key 并一键测速。
-   - 如需跨 App 灵动胶囊、圈画提问与 AI 操控，按提示开启系统无障碍中的 **「OmniLive AI 手机操控服务」**。
-   - 轻点极光声纹球、绿色「通话」键或任意 Bento 场景卡即可开始实时对话、白板讲题、圈画提问或手机操控。
-2. **iPhone（iOS 16+）**：下载 `OmniLive-ios-v3.1.0-unsigned.ipa`。
+1. **Android 手机**：下载 `OmniLive-android-v4.0.0.apk` 直接安装。
+   - 打开 App → 点击右上角设置填入你的 API Key 并一键测速（内置「环境检查 / 会话历史 / 协议日志」快捷入口）。
+   - 如需跨 App 灵动胶囊、圈画提问与 Phone Agent 3.0 操控/杀后台，按提示开启系统无障碍中的 **「OmniLive AI 手机操控服务」**。
+   - 轻点居中极光球、「开始对话」大胶囊或任意 2×2 核心场景卡即可开始实时对话、白板讲题、清后台或操控手机。
+2. **iPhone（iOS 16+）**：下载 `OmniLive-ios-v4.0.0-unsigned.ipa`。
    - 使用 **Sideloadly / AltStore / 爱思助手** 签入个人 Apple ID 安装到手机，或在 macOS Xcode 中打开 `ios-app/OmniLive.xcodeproj` 真机运行。
-   - 同步支持全双工蓝牙通话、离线 KaTeX/Mermaid 交互白板、圈画提问、历史归档、实时 H.264 镜头推流与 ReplayKit 全屏广播。
+   - 同步支持极简曜石首页、全双工蓝牙通话、离线 KaTeX/Mermaid 交互白板、圈画提问、历史归档、实时 H.264 镜头推流与 ReplayKit 全屏广播。
 
 ### 方式二：源码编译与自动化测试
 
 ```bash
-# Android 原生（Kotlin + UDF/MVVM + 48 项 JUnit/MockWS 单测）
+# Android 原生（Kotlin + UDF/MVVM + Phone Agent 3.0 + 79 项 JUnit/MockWS 单测）
 cd android-app
 ./gradlew testDebugUnitTest assembleDebug
 
-# iOS 原生 Core（Swift + CallSessionStore + 20 项自动化验证）
+# iOS 原生 Core（Swift + CallSessionStore + 24 项自动化验证）
 cd ios-app
 swift run OmniLiveCoreVerify
 brew install xcodegen && xcodegen generate && ./build-ipa.sh

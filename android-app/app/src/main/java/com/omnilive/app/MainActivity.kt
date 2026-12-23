@@ -154,10 +154,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Volatile private var openComposerOnReady = false
+
     override fun onResume() {
         super.onResume()
         activityForeground = true
         OmniAccessibilityService.instance?.hideStatusPill()
+        refreshPhoneReadyDot()
+    }
+
+    private fun refreshPhoneReadyDot() {
+        val a11yOk = OmniAccessibilityService.isConnected()
+        val enabled = viewModel.configStore.phoneControlEnabled
+        val dotColor = when {
+            !enabled -> DesignTokens.TEXT_DIM
+            a11yOk -> DesignTokens.EMERALD
+            else -> DesignTokens.GOLD_CHAMPAGNE
+        }
+        binding.phoneReadyDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(dotColor)
+        }
     }
 
     override fun onPause() {
@@ -190,20 +207,19 @@ class MainActivity : AppCompatActivity() {
      * Pure declarative UI renderer: maps immutable OmniCallUiState -> Activity views.
      */
     private fun renderState(st: OmniCallUiState) {
-        // Header & Provider capsule
+        // Header & Provider capsule (Minimalist 3-element bar)
         binding.tvProviderName.text = st.providerName
         binding.tvModelName.text = st.modelName
         binding.providerDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(st.providerAccentHex)
         }
-        binding.btnPhoneControl.setTextColor(
-            if (st.phoneControlEnabled) DesignTokens.EMERALD else DesignTokens.TEXT_MUTED
-        )
+        refreshPhoneReadyDot()
 
-        // Status & telemetry
+        // Minimal editorial status line (sub-meta ONLY shown during active call!)
         binding.tvStatus.text = st.statusText
-        if (!st.isLive) binding.tvSubMeta.text = st.subMetaText
+        binding.tvStatus.setTextColor(if (st.isIdle) DesignTokens.TEXT_MUTED else DesignTokens.TEXT_PLATINUM)
+        binding.liveMetaRow.visibility = if (st.isLive) View.VISIBLE else View.GONE
         binding.tvVisionLiveBadge.visibility = if (st.showVisionBadge) View.VISIBLE else View.GONE
         if (st.showVisionBadge) binding.tvVisionLiveBadge.text = st.visionStatsBadge
 
@@ -216,15 +232,38 @@ class MainActivity : AppCompatActivity() {
         binding.btnTorch.text = if (st.cameraTorchOn) "关补光" else "补光"
         binding.btnTorch.setTextColor(if (st.cameraTorchOn) DesignTokens.GOLD_CHAMPAGNE else DesignTokens.TEXT_PLATINUM)
 
-        // Voice Orb state & smooth size
+        // Voice Orb state & smooth size + balanced idle margin vs compact live margin
         binding.voiceOrb.setVisionActive(st.visionLiveStreaming)
         binding.voiceOrb.setOrbState(if (st.isIdle) "idle" else st.orbState, st.providerAccentHex)
-        resizeOrb(st.orbSizeDp)
+        val orbLp = binding.voiceOrb.layoutParams as? android.widget.LinearLayout.LayoutParams
+        val targetTopMargin = DesignTokens.dp(this, if (st.isIdle && !st.showTranscripts) 42 else 4)
+        if (orbLp != null && orbLp.topMargin != targetTopMargin) {
+            orbLp.topMargin = targetTopMargin
+            binding.voiceOrb.layoutParams = orbLp
+        }
+        resizeOrb(if (st.isLive && st.textComposerVisible && !st.isCameraActive) 72 else st.orbSizeDp)
 
         // Mutually exclusive Center Stage (Editorial Bento Launchpad vs Transcript Stream)
         binding.launchpadStage.visibility = if (st.showTranscripts) View.GONE else View.VISIBLE
         binding.transcriptStage.visibility = if (st.showTranscripts) View.VISIBLE else View.GONE
         binding.transcriptTopBar.visibility = if (st.showTranscriptTopBar) View.VISIBLE else View.GONE
+        binding.agentLiveBar.visibility = if (st.showAgentLiveBar) View.VISIBLE else View.GONE
+        if (st.showAgentLiveBar) {
+            val dotColor = when (st.activeAgentStatus) {
+                "running" -> DesignTokens.SAPPHIRE
+                "done" -> DesignTokens.EMERALD
+                "blocked", "denied" -> DesignTokens.GOLD_CHAMPAGNE
+                else -> DesignTokens.CRIMSON
+            }
+            binding.agentLiveDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(dotColor)
+            }
+            val stepNum = st.activeAgentStepCount.coerceAtLeast(1).toString().padStart(2, '0')
+            binding.tvAgentLiveStep.text = if (st.activeAgentRunning) "STEP $stepNum · RUN" else "STEP $stepNum"
+            binding.tvAgentLiveStep.setTextColor(dotColor)
+            binding.tvAgentLiveText.text = st.activeAgentSummary
+        }
         transcriptAdapter.submitList(st.transcripts)
 
         // Stage Board mini-bar & button highlight
@@ -236,9 +275,12 @@ class MainActivity : AppCompatActivity() {
             if (st.stageBoard.hasContent() && st.stageBoard.isVisible) R.drawable.bg_vision_pill else R.drawable.bg_pill
         )
 
-        // Banner
-        binding.tvBanner.visibility = if (st.bannerText.isNullOrBlank()) View.GONE else View.VISIBLE
-        if (!st.bannerText.isNullOrBlank()) binding.tvBanner.text = st.bannerText
+        // Banner (suppress redundant phone-action banner when Mission-Control agentLiveBar is already showing!)
+        val bannerTxt = st.bannerText.orEmpty()
+        val isDuplicateActionBanner = st.showAgentLiveBar &&
+            (bannerTxt.startsWith("✓") || bannerTxt.startsWith("⚡") || bannerTxt.startsWith("🛡") || bannerTxt.startsWith("!"))
+        binding.tvBanner.visibility = if (bannerTxt.isBlank() || isDuplicateActionBanner) View.GONE else View.VISIBLE
+        if (bannerTxt.isNotBlank() && !isDuplicateActionBanner) binding.tvBanner.text = bannerTxt
 
         // Phone safety confirmation card
         val confirm = st.activeConfirm
@@ -248,9 +290,10 @@ class MainActivity : AppCompatActivity() {
             binding.tvConfirmArgs.text = confirm.argsJson
         }
 
-        // In-call action strip & text composer
-        binding.liveExtraStrip.visibility = if (st.isLive) View.VISIBLE else View.GONE
+        // In-call action strip, live quick commands & text composer (keep transcripts spacious when typing!)
+        binding.liveExtraStrip.visibility = if (st.isLive && !st.textComposerVisible) View.VISIBLE else View.GONE
         binding.textComposer.visibility = if (st.isLive && st.textComposerVisible) View.VISIBLE else View.GONE
+        binding.liveQuickCommandsStrip.visibility = if (st.isLive && st.textComposerVisible) View.VISIBLE else View.GONE
         binding.btnAudioRoute.text = st.audioRouteLabel
         binding.btnAudioRoute.setTextColor(
             if (st.audioRouteIsBluetooth) DesignTokens.EMERALD else DesignTokens.TEXT_PLATINUM
@@ -258,21 +301,20 @@ class MainActivity : AppCompatActivity() {
         binding.btnScreenShare.text = if (st.isScreenShareActive) "停止共享" else "共享屏幕"
         binding.btnScreenShare.setBackgroundResource(if (st.isScreenShareActive) R.drawable.bg_vision_pill else R.drawable.bg_pill)
 
-        // Floating Bottom Capsule Dock
-        binding.btnCall.setBackgroundResource(if (st.isIdle) R.drawable.bg_call_start else R.drawable.bg_call_end)
-        binding.btnCall.setCompoundDrawablesWithIntrinsicBounds(0, if (st.isIdle) R.drawable.ic_call else R.drawable.ic_call_end, 0, 0)
-        binding.btnCall.text = when (st.callPhase) {
-            CallPhase.IDLE -> "通话"
-            CallPhase.CONNECTING -> "连接"
-            else -> "挂断"
-        }
-        binding.btnCall.setTextColor(if (st.isIdle) Color.parseColor("#04130B") else Color.WHITE)
+        // State-Adaptive Bottom Dock: Serene 3-button Idle Bar vs Full 5-control Live Capsule
+        binding.idleDock.visibility = if (st.isIdle) View.VISIBLE else View.GONE
+        binding.liveDock.visibility = if (st.isIdle) View.GONE else View.VISIBLE
+
+        binding.btnCall.setBackgroundResource(R.drawable.bg_call_end)
+        binding.btnCall.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.ic_call_end, 0, 0)
+        binding.btnCall.text = if (st.callPhase == CallPhase.CONNECTING) "取消" else "挂断"
+        binding.btnCall.setTextColor(Color.WHITE)
 
         binding.btnMic.isEnabled = st.isLive
         binding.btnMic.text = if (st.micMuted) "已静音" else "麦克风"
         binding.btnMic.setCompoundDrawablesWithIntrinsicBounds(0, if (st.micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic, 0, 0)
         binding.btnMic.setBackgroundResource(if (st.isLive && !st.micMuted) R.drawable.bg_ctrl_btn_active else R.drawable.bg_ctrl_btn)
-        binding.btnMic.alpha = if (st.isLive) 1f else 0.36f
+        binding.btnMic.alpha = if (st.isLive) 1f else 0.4f
 
         binding.btnCamera.isEnabled = st.isLive
         binding.btnCamera.text = if (st.isCameraActive) "关镜头" else "实时视觉"
@@ -401,6 +443,20 @@ class MainActivity : AppCompatActivity() {
         binding.rvTranscripts.itemAnimator = null
         binding.rvTranscripts.adapter = transcriptAdapter
 
+        binding.btnIdleCall.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            if (viewModel.uiState.value.isIdle) requestMicAndCall()
+        }
+        binding.btnIdleHistory.setOnClickListener {
+            OmniSheets.showHistorySheet(this, viewModel.historyStore) { session ->
+                viewModel.coordinator.replaySession(session)
+            }
+        }
+        binding.btnIdleKeyboard.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            openComposerOnReady = true
+            if (viewModel.uiState.value.isIdle) requestMicAndCall()
+        }
         binding.btnCall.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             if (viewModel.uiState.value.isIdle) requestMicAndCall() else hangUp()
@@ -413,9 +469,13 @@ class MainActivity : AppCompatActivity() {
                 st.isLive && st.orbState == "speaking" -> manualInterrupt()
             }
         }
-        binding.btnSetupWizard.setOnClickListener { openSetupWizard() }
-        binding.btnAddPreset.setOnClickListener {
-            OmniSheets.showPresetEditor(this, viewModel.presetStore, null) { renderPresets() }
+        binding.btnAllPresets.setOnClickListener {
+            OmniSheets.showAllPresetsSheet(
+                activity = this,
+                presetStore = viewModel.presetStore,
+                onLaunch = { p -> viewModel.coordinator.dispatchPreset(p) },
+                onChanged = { renderPresets() }
+            )
         }
         binding.btnBackToLaunchpad.setOnClickListener { viewModel.coordinator.returnToLaunchpad() }
         binding.btnCopyTranscript.setOnClickListener {
@@ -515,26 +575,75 @@ class MainActivity : AppCompatActivity() {
                 if (!configured) openSettings(pid) else toast("已切换到 ${ProviderCatalog.byId(pid).name}")
             }
         }
-        binding.btnHistory.setOnClickListener {
-            OmniSheets.showHistorySheet(this, viewModel.historyStore) { session ->
-                viewModel.coordinator.replaySession(session)
-            }
-        }
         binding.btnSettings.setOnClickListener { openSettings(viewModel.configStore.activeProviderId) }
         binding.btnPhoneControl.setOnClickListener { openPhoneControlSheet() }
-        binding.btnDebugLogs.setOnClickListener { OmniSheets.showDebugLogs(this, viewModel.debugLogs) }
         binding.btnConfirmApprove.setOnClickListener { replyConfirm(true) }
         binding.btnConfirmDeny.setOnClickListener { replyConfirm(false) }
+
+        binding.agentLiveBar.background = DesignTokens.glassCard(
+            ctx = this,
+            radiusDp = 14f,
+            strokeColor = DesignTokens.BORDER_ACTIVE_CYAN,
+            topColor = 0xEE0F1A30.toInt(),
+            bottomColor = 0xF5080D18.toInt()
+        )
+        binding.btnAgentLiveStop.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.REJECT)
+            triggerEmergencyStop()
+        }
+        initLiveQuickCommandChips()
+    }
+
+    private fun initLiveQuickCommandChips() {
+        val box = binding.liveQuickCommandsContainer
+        box.removeAllViews()
+        val commands = listOf(
+            "一键清后台" to "帮我一键清理手机后台，保留 OmniLive",
+            "杀计算器后台" to "帮我把计算器后台杀掉",
+            "查已装应用" to "列出我手机上已安装的常用应用",
+            "分析当前屏幕" to "帮我截屏看看当前手机画面并告诉我重点内容",
+            "白板讲公式" to "请调用 stage_show_board 用 LaTeX 公式和 Mermaid 流程图讲一下欧拉公式",
+            "设置搜蓝牙" to "打开手机设置，在搜索框输入蓝牙并搜索"
+        )
+        val padH = DesignTokens.dp(this, 11)
+        val padV = DesignTokens.dp(this, 5)
+        val gap = DesignTokens.dp(this, 6)
+        for ((idx, pair) in commands.withIndex()) {
+            val (label, prompt) = pair
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (idx == 0) DesignTokens.EMERALD else if (idx == 1) DesignTokens.GOLD_CHAMPAGNE else DesignTokens.TEXT_SILVER)
+                setPadding(padH, padV, padH, padV)
+                background = DesignTokens.glassPill(
+                    ctx = this@MainActivity,
+                    fillColor = 0xE6101829.toInt(),
+                    strokeColor = if (idx == 0) DesignTokens.BORDER_ACTIVE_EMERALD else if (idx == 1) DesignTokens.BORDER_GOLD else DesignTokens.BORDER_HAIRLINE
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { if (idx > 0) marginStart = gap }
+                setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (viewModel.uiState.value.isLive) {
+                        activeAdapter?.sendText(prompt)
+                        toast("已发指令：$label")
+                    }
+                }
+            }
+            box.addView(chip)
+        }
     }
 
     /**
-     * Renders the Editorial Obsidian Titanium 2-column Bento Launchpad with bespoke vector icon squircles
-     * and zero crude system emojis.
+     * Renders the serene Minimalist 2x2 Glass Launchpad (Top 4 cards only, zero English tag noise!).
      */
     private fun renderPresets() {
         val container = binding.presetGridContainer
         container.removeAllViews()
-        val presets = viewModel.presetStore.listPresets()
+        val presets = viewModel.presetStore.listPresets().take(4)
         val pad = DesignTokens.dp(this, 13)
         val gap = DesignTokens.dp(this, 5)
 
@@ -545,7 +654,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = DesignTokens.dp(this@MainActivity, 10) }
+                ).apply { if (i == 0) bottomMargin = DesignTokens.dp(this@MainActivity, 10) }
             }
             for (col in 0 until 2) {
                 val p = presets.getOrNull(i + col)
@@ -561,9 +670,9 @@ class MainActivity : AppCompatActivity() {
                     background = DesignTokens.glassCard(
                         ctx = this@MainActivity,
                         radiusDp = 18f,
-                        strokeColor = visual.borderTint,
-                        topColor = 0xEB121B2E.toInt(),
-                        bottomColor = 0xF2080D18.toInt()
+                        strokeColor = DesignTokens.BORDER_HAIRLINE,
+                        topColor = 0xE611192B.toInt(),
+                        bottomColor = 0xF0080C17.toInt()
                     )
                     setPadding(pad, pad, pad, pad)
                     isClickable = true
@@ -573,12 +682,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Top header inside Bento tile: vector icon squircle + subtle uppercase category tag + arrow
-                val topRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                topRow.addView(
+                card.addView(
                     DesignTokens.iconSquircle(
                         ctx = this,
                         iconRes = visual.iconRes,
@@ -588,17 +692,6 @@ class MainActivity : AppCompatActivity() {
                         iconSizeDp = 16
                     )
                 )
-                topRow.addView(View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-                })
-                topRow.addView(TextView(this).apply {
-                    text = "${visual.tagLabel} ↗"
-                    textSize = 9.5f
-                    letterSpacing = 0.08f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(visual.tintColor)
-                })
-                card.addView(topRow)
 
                 card.addView(TextView(this).apply {
                     text = p.title
@@ -610,7 +703,7 @@ class MainActivity : AppCompatActivity() {
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 })
                 card.addView(TextView(this).apply {
-                    text = p.subtitle.ifBlank { p.promptText.take(20) }
+                    text = p.subtitle.ifBlank { p.promptText.take(18) }
                     textSize = 11f
                     setTextColor(DesignTokens.TEXT_MUTED)
                     setPadding(0, DesignTokens.dp(this@MainActivity, 3), 0, 0)
@@ -662,7 +755,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (providerId == "moss_live") viewModel.refreshMossVoices(silent = true)
                 toast("引擎配置已保存")
-            }
+            },
+            onOpenSetupWizard = { openSetupWizard() },
+            onOpenHistory = {
+                OmniSheets.showHistorySheet(this, viewModel.historyStore) { session ->
+                    viewModel.coordinator.replaySession(session)
+                }
+            },
+            onOpenLogs = { OmniSheets.showDebugLogs(this, viewModel.debugLogs) }
         )
     }
 
@@ -716,6 +816,7 @@ class MainActivity : AppCompatActivity() {
         val spec = ProviderCatalog.byId(cfg.providerId)
         negotiatedVideo = null
         requirePlaybackAck = false
+        phoneController.resetLoopGuard()
         viewModel.coordinator.beginConnecting(cfg.providerId, cfg.model, viewModel.configStore.phoneControlEnabled)
         LiveForegroundService.start(this, withScreen = false, status = "${spec.name} 实时通话中")
 
@@ -734,6 +835,10 @@ class MainActivity : AppCompatActivity() {
                                     toast("启动音频失败: ${it.message}")
                                     hangUp()
                                 }
+                            if (openComposerOnReady) {
+                                openComposerOnReady = false
+                                if (viewModel.coordinator.toggleTextComposer()) binding.etTextInput.requestFocus()
+                            }
                         }
                     }
                 }
@@ -749,6 +854,9 @@ class MainActivity : AppCompatActivity() {
                 override fun onTranscript(role: String, text: String, mode: String, final: Boolean, key: String) {
                     if (final && text.isNotBlank()) Log.i("OmniLive", "TRANSCRIPT [$role]: $text")
                     if (role == "user" && final && text.isNotBlank()) {
+                        if (!phoneController.isActivelyControllingPhone()) {
+                            phoneController.resetLoopGuard()
+                        }
                         viewModel.coordinator.routeVoiceSafetyLoop(
                             userText = text,
                             hasPendingConfirm = phoneController.hasPendingConfirmation(),

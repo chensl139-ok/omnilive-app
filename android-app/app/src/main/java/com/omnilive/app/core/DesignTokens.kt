@@ -213,6 +213,13 @@ object DesignTokens {
      */
     fun presetVisualSpec(preset: QuickPreset): PresetVisualSpec {
         return when {
+            preset.id == "preset_clear_bg" || preset.title.contains("清后台") || preset.title.contains("杀后台") -> PresetVisualSpec(
+                iconRes = R.drawable.ic_phone_agent,
+                tintColor = EMERALD,
+                badgeFillColor = 0x2234D399,
+                borderTint = 0x3334D399,
+                tagLabel = "AGENT"
+            )
             preset.actionType == "camera" || preset.id == "preset_camera" -> PresetVisualSpec(
                 iconRes = R.drawable.ic_camera,
                 tintColor = AURORA_TEAL,

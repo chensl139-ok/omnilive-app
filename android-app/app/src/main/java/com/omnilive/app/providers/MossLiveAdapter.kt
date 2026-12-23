@@ -10,6 +10,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,9 +63,11 @@ class MossLiveAdapter(
     private val isInterpret = settings.model.endsWith(":interpret")
     private val seenCallIds = ConcurrentHashMap.newKeySet<String>()
     private val callCreatedWaiters = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val toolMutex = Mutex()
     @Volatile private var closeWaiter: CompletableDeferred<Boolean>? = null
     @Volatile private var mediaInitialized = false
     @Volatile private var sessionEstablished = false
+    @Volatile private var socketReadyForMedia = false
     @Volatile private var attempt = 0
     @Volatile private var reconnectAttempt = 0
     @Volatile private var lastMicEnabled = true
@@ -98,6 +102,7 @@ class MossLiveAdapter(
     private fun openSocket() {
         if (closed.get()) return
         val url = buildWsUrl()
+        socketReadyForMedia = false
         mediaInitialized = false
         taggedV1 = false
         listener.onStatusChanged("connecting", "正在连接 MOSS-Live (${settings.model})...")
@@ -110,24 +115,31 @@ class MossLiveAdapter(
 
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 sendJson(JSONObject().put("action", "attach_session").put("session_id", JSONObject.NULL))
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== ws) return
                 handleText(text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (webSocket !== ws) return
                 handleBinary(bytes.toByteArray())
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
                 listener.onDebugLog("sys", "ws.closing", "code=$code reason=$reason")
                 // Acknowledge close frame promptly so OkHttp fires onClosed() without stalling
                 runCatching { webSocket.close(code, reason) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
                 closeWaiter?.complete(true)
                 if (!closed.get()) {
                     if (sessionEstablished && code != 1000 && scheduleReconnect("连接异常中断 (code $code)")) {
@@ -138,6 +150,8 @@ class MossLiveAdapter(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
                 val code = response?.code
                 val trace = response?.header("x-trace-id").orEmpty()
                 val body = runCatching { response?.body?.string().orEmpty() }.getOrDefault("")
@@ -268,6 +282,7 @@ class MossLiveAdapter(
                 }
                 val wasReconnect = sessionEstablished
                 sessionEstablished = true
+                socketReadyForMedia = true
                 reconnectAttempt = 0
                 sendJson(JSONObject().put("action", "mic_state").put("enabled", lastMicEnabled))
                 if (wasReconnect && lastVideoEnabled && lastVideoSource != null) {
@@ -393,28 +408,8 @@ class MossLiveAdapter(
         if (settings.personaName.isNotBlank()) {
             sess.put("persona", JSONObject().put("name", settings.personaName))
         }
-        val baseInst = settings.instructions.trim()
-        val stageInst = """
-交互白板与决策卡能力（所有对话模式均可用）：
-- 遇到讲题、数学公式推导（LaTeX）、架构/流程图（```mermaid）、代码示范、比价表格或旅行计划时，主动调用 stage_show_board 弹出离线交互白板，边展示边用简洁口语讲解；分步骤讲解时可用 stage_update_board(append=true) 逐步追加！
-- 当需要用户从多个方案中做决定时，调用 stage_prompt_user 弹出交互决策卡（用户可点击或口头选择）。
-- 当用户通过「圈画提问」发来带青色荧光圈框与局部特写的截图时，聚焦圈选区域直接给出高价值解答。""".trimIndent()
-        val inst = if (phoneControlEnabled) {
-            """$baseInst
-$stageInst
-你同时具备原生实时视觉理解能力（可直接连续观看用户的实时摄像头或共享屏幕视频流）与高精度手机操控/指路能力：
-1. 【实时视觉对话 & 屏幕指路优先】：当用户仅询问画面内容直接自然回答；当用户说「教我怎么点 / 标出来给我看」而不想代点时，调用 screen_annotate 在屏幕上画高亮框、箭头或聚光灯边指路边讲！
-2. 【三级精准点击阶梯（严禁凭无网格共享屏幕盲猜坐标！）】：
-   - 第 1 优先级（带文字按钮）：优先用 phone_tap_text(text="...") 像素级零误差点击；多个同名按钮务必传 near/position 精准区分。
-   - 第 2 优先级（已标注编号 #1..#N 的图标/控件/红点/关闭X）：调 phone_get_screen 后用 phone_tap_id(id=数字) 零误差直击框中心。
-   - 第 3 优先级（无文字且未标号小图标）：先调用 phone_zoom 放大 3 倍看清 Z1~Z36 狙击格，再调 phone_tap(zoom_cell="Z...") 一击命中！
-   - 第 4 优先级（长列表/长按/拖拽）：找长列表项用 phone_scroll_find，长按用 phone_long_press，拖拽用 phone_drag。
-3. 【绝不脑补成功、坚持连续闭环】：screen_changed=false 时立即依据附带的 3 倍狙击图修正点击；每次调 1 个工具，任务未完成则在同轮继续调用下一步。
-4. 【安全红线】：绝不执行真实金钱充值、点券购买、输入密码/验证码或删号操作；遇付费页直接跳过并告知用户。"""
-        } else {
-            "$baseInst\n$stageInst\n你具备原生实时视觉理解能力，当用户开启摄像头或共享屏幕时可直接观察画面并即时自然回答。"
-        }
-        if (inst.isNotBlank()) sess.put("instructions", inst.take(16000))
+        val inst = AgentPromptBuilder.buildInstructions(settings.instructions, phoneControlEnabled)
+        if (inst.isNotBlank()) sess.put("instructions", inst)
         val validLangs = setOf("zh", "en", "ja", "ko", "de", "fr", "es", "ru", "it", "pt", "tr", "el", "id", "ms", "auto")
         if (settings.replyLanguage in validLangs) {
             sess.put("reply_language", settings.replyLanguage)
@@ -460,13 +455,13 @@ $stageInst
         sendJson(cfg)
     }
 
-    private suspend fun runToolCall(callId: String, name: String, rawArgs: String) {
+    private suspend fun runToolCall(callId: String, name: String, rawArgs: String) = toolMutex.withLock {
         val args = runCatching { JSONObject(rawArgs) }.getOrDefault(JSONObject())
         listener.onDebugLog("sys", "tool.exec", "$name(${args.toString().take(160)})")
         val result = runCatching { listener.onExecuteTool(name, args) }
             .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "tool_failed") }
 
-        if (closed.get()) return
+        if (closed.get()) return@withLock
         val screenshotUrl = result.optString("screenshot_data_url")
         val screenshotCaption = result.optString("screenshot_caption").ifBlank {
             "这是刚截取的手机画面（已标注可点数字编号 #1..#N 与网格或 3 倍放大狙击格 Z1~Z36，红十字表示上次点击落点）。请仔细看清并精准执行下一步。"
@@ -516,7 +511,7 @@ $stageInst
 
     override fun sendAudioPcm16(pcm16k: ByteArray) {
         val sock = ws ?: return
-        if (closed.get() || pcm16k.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || pcm16k.isEmpty()) return
         val frame = if (taggedV1) {
             ByteArray(1 + pcm16k.size).apply {
                 this[0] = 0x00
@@ -528,7 +523,7 @@ $stageInst
 
     override fun sendVideoEncoded(source: String, captureSamples: Long, keyFrame: Boolean, encoded: ByteArray) {
         val sock = ws ?: return
-        if (closed.get() || isInterpret || negotiatedVideo == null || encoded.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || isInterpret || negotiatedVideo == null || encoded.isEmpty()) return
         val tag: Byte = if (source == "screen") 0x06 else 0x05
         val buf = ByteBuffer.allocate(10 + encoded.size).order(ByteOrder.LITTLE_ENDIAN)
         buf.put(tag)
@@ -540,6 +535,7 @@ $stageInst
 
     override fun setMicState(enabled: Boolean) {
         lastMicEnabled = enabled
+        if (!socketReadyForMedia) return
         sendJson(JSONObject().put("action", "mic_state").put("enabled", enabled))
     }
 
@@ -611,6 +607,7 @@ $stageInst
     }
 
     override fun reportPlaybackChunkCompleted(runId: String, turnId: String, chunkId: String) {
+        if (!socketReadyForMedia) return
         val j = JSONObject().put("action", "playback.chunk.completed")
             .put("run_id", runId)
             .put("chunk_id", chunkId)
