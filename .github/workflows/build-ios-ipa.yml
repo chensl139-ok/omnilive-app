@@ -5,10 +5,11 @@ on:
   push:
     paths:
       - 'ios-app/**'
+      - '.github/workflows/build-ios-ipa.yml'
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
