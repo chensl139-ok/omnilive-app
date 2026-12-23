@@ -2,7 +2,12 @@
 import AVKit
 import SwiftUI
 
-/// Obsidian Titanium · Liquid Aurora Plasma Glass Orb 2.0 (v3.1.0).
+/// Lumina Optical Silk-Glass Engine 3.1 (v4.1.0):
+/// 1:1 visual sibling to OmniLive's 3D optical crystal-ribbon app icon & Android VoiceOrbView:
+/// - ZERO hard stroked stripes, ZERO lumpy polygons, ZERO cartoon outlines, ZERO cramped live text
+/// - Stretched elliptical Gaussian volumetric silk waves blended with .screen optical mixing
+/// - Inward-feathered dual-hemisphere optical Fresnel glass shell
+/// - Pure unobscured living crystal sphere during live calls
 public struct VoiceOrbView: View {
     public let state: String
     public let accentColor: Color
@@ -10,217 +15,233 @@ public struct VoiceOrbView: View {
     public let outputLevel: Float
     public var visionActive: Bool = false
 
-    private var label: String {
-        switch state {
-        case "connecting": return "连接中"
-        case "ready": return visionActive ? "视觉在线" : "在线"
-        case "listening": return "聆听中"
-        case "thinking": return "思考中"
-        case "speaking": return "回复中"
-        case "closing": return "挂断中"
-        default: return "LIVE"
-        }
-    }
-
-    private var subLabel: String {
-        switch state {
-        case "idle": return "轻点通话"
-        case "speaking": return "轻点打断"
-        case "ready", "listening": return visionActive ? "实时视觉" : "直接开口"
-        case "thinking": return "深度推理"
-        default: return ""
-        }
-    }
-
     private var currentEnergy: Double {
         switch state {
-        case "speaking": return Double(max(0.28, outputLevel * 1.25))
-        case "listening": return Double(max(0.22, inputLevel * 1.25))
-        case "connecting", "thinking": return 0.24
-        case "ready": return visionActive ? 0.16 : 0.10
-        default: return 0.055
+        case "speaking": return Double(max(0.42, outputLevel * 1.45))
+        case "listening": return Double(max(0.32, inputLevel * 1.45))
+        case "thinking": return 0.46
+        case "connecting": return 0.34
+        case "ready": return visionActive ? 0.24 : 0.14
+        default: return 0.08
         }
     }
 
-    private var primaryColor: Color {
+    private var palette: (Color, Color, Color, Color) {
+        if visionActive && (state == "idle" || state == "ready") {
+            return (Color(hex: 0x1CE6CE), Color(hex: 0x3B82F6), Color(hex: 0x0E4D64), Color(hex: 0xF5D88B))
+        }
         switch state {
-        case "speaking": return OmniTheme.sapphire
-        case "listening": return OmniTheme.emerald
-        case "thinking": return OmniTheme.violet
-        case "connecting": return OmniTheme.goldChampagne
-        default: return visionActive ? OmniTheme.auroraTeal : accentColor
+        case "listening":
+            return (Color(hex: 0x0EECC4), Color(hex: 0x2898FF), Color(hex: 0x0A5C6B), Color(hex: 0xA7F3D0))
+        case "thinking":
+            return (Color(hex: 0x9E5BFF), Color(hex: 0xE858B8), Color(hex: 0x3B2296), Color(hex: 0xF5D284))
+        case "speaking":
+            return (Color(hex: 0x18E2D8), Color(hex: 0x4688FF), Color(hex: 0x7B46F5), Color(hex: 0xF5DFA0))
+        case "connecting":
+            return (Color(hex: 0xF5D284), Color(hex: 0x38BDF8), Color(hex: 0x3B2296), Color.white)
+        default:
+            return (Color(hex: 0x14D8CC), Color(hex: 0x8848E8), Color(hex: 0x1D48B8), Color(hex: 0xD8E8FF))
         }
     }
 
-    private func drawOrb(ctx: inout GraphicsContext, size: CGSize, t: TimeInterval, energy: Double, primary: Color) {
+    private func drawSilkWave(
+        ctx: inout GraphicsContext,
+        cx: Double, cy: Double, sphereR: Double,
+        ox: Double, oy: Double, rx: Double, ry: Double,
+        angleDeg: Double, color: Color, opacity: Double
+    ) {
+        ctx.drawLayer { layer in
+            layer.translateBy(x: cx + ox * sphereR, y: cy + oy * sphereR)
+            layer.rotate(by: .degrees(angleDeg))
+            layer.scaleBy(x: rx, y: ry)
+            let rect = CGRect(x: -sphereR, y: -sphereR, width: sphereR * 2, height: sphereR * 2)
+            let grad = Gradient(stops: [
+                .init(color: color.opacity(opacity), location: 0.0),
+                .init(color: color.opacity(opacity * 0.45), location: 0.36),
+                .init(color: color.opacity(opacity * 0.10), location: 0.72),
+                .init(color: .clear, location: 1.0)
+            ])
+            layer.fill(
+                Path(ellipseIn: rect),
+                with: .radialGradient(grad, center: .zero, startRadius: 0, endRadius: sphereR)
+            )
+        }
+    }
+
+    private func drawOrb(ctx: inout GraphicsContext, size: CGSize, rawT: TimeInterval, energy: Double) {
+        let speed: Double = {
+            switch state {
+            case "speaking": return 1.50 + energy * 1.4
+            case "listening": return 1.22 + energy * 1.2
+            case "thinking": return 1.75
+            case "connecting": return 1.40
+            default: return 0.62
+            }
+        }()
+        let t = rawT * speed
+        let (colA, colB, colC, colAccent) = palette
+
         let cx = Double(size.width) * 0.5
         let cy = Double(size.height) * 0.5
         let minSide = Double(min(size.width, size.height))
-        let baseR = minSide * (0.285 + energy * 0.052)
+        let breath = 1.0 + sin(t * 1.40) * (0.015 + energy * 0.022) + energy * 0.048
+        let sphereR = minSide * 0.355 * breath
 
-        // 1. Atmospheric obsidian nebula bloom
-        let auraR = baseR * 1.66
-        let auraRect = CGRect(x: cx - auraR, y: cy - auraR, width: auraR * 2, height: auraR * 2)
-        let auraGrad = Gradient(colors: [primary.opacity(0.36), OmniTheme.goldChampagne.opacity(0.12), Color.indigo.opacity(0.10), .clear])
+        // 1. Soft atmospheric outer ambient bloom
+        let offX = cos(t * 0.52) * sphereR * 0.16
+        let offY = sin(t * 0.44) * sphereR * 0.16
+        let haloR = sphereR * (1.48 + energy * 0.16)
+
+        let halo1 = CGRect(x: cx - offX - haloR, y: cy - offY - haloR, width: haloR * 2, height: haloR * 2)
         ctx.fill(
-            Path(ellipseIn: auraRect),
-            with: .radialGradient(auraGrad, center: CGPoint(x: cx, y: cy), startRadius: baseR * 0.12, endRadius: auraR)
+            Path(ellipseIn: halo1),
+            with: .radialGradient(
+                Gradient(stops: [
+                    .init(color: colA.opacity(min(0.45, 0.24 + energy * 0.16)), location: 0.35),
+                    .init(color: colC.opacity(0.08), location: 0.72),
+                    .init(color: .clear, location: 1.0)
+                ]),
+                center: CGPoint(x: cx - offX, y: cy - offY),
+                startRadius: 0,
+                endRadius: haloR
+            )
+        )
+        let halo2 = CGRect(x: cx + offX - haloR * 0.92, y: cy + offY - haloR * 0.92, width: haloR * 1.84, height: haloR * 1.84)
+        ctx.fill(
+            Path(ellipseIn: halo2),
+            with: .radialGradient(
+                Gradient(stops: [
+                    .init(color: colB.opacity(min(0.41, 0.21 + energy * 0.15)), location: 0.30),
+                    .init(color: .clear, location: 1.0)
+                ]),
+                center: CGPoint(x: cx + offX, y: cy + offY),
+                startRadius: 0,
+                endRadius: haloR * 0.92
+            )
         )
 
-        // 2. Machined titanium hairline orbital bezel + 24 precision micro-ticks
-        let bezelR = baseR * 1.24
-        let bezelRect = CGRect(x: cx - bezelR, y: cy - bezelR, width: bezelR * 2, height: bezelR * 2)
-        ctx.stroke(Path(ellipseIn: bezelRect), with: .color(OmniTheme.goldChampagne.opacity(state == "idle" ? 0.22 : 0.34)), lineWidth: 1.0)
-        if minSide >= 120 {
-            let tickCount = 24
-            let baseA = t * 0.16
-            for i in 0..<tickCount {
-                let a = baseA + (Double(i) / Double(tickCount)) * Double.pi * 2.0
-                let major = (i % 6 == 0)
-                let r0 = bezelR - (major ? minSide * 0.016 : minSide * 0.008)
-                let r1 = bezelR + (major ? minSide * 0.016 : minSide * 0.008)
-                var tickPath = Path()
-                tickPath.move(to: CGPoint(x: cx + cos(a) * r0, y: cy + sin(a) * r0))
-                tickPath.addLine(to: CGPoint(x: cx + cos(a) * r1, y: cy + sin(a) * r1))
-                ctx.stroke(tickPath, with: .color(major ? OmniTheme.goldChampagne.opacity(0.55) : Color.white.opacity(0.18)), lineWidth: 1.0)
-            }
-        }
+        // 2. Clipped 3D Optical Crystal Sphere Layer
+        let sphereRect = CGRect(x: cx - sphereR, y: cy - sphereR, width: sphereR * 2, height: sphereR * 2)
+        let spherePath = Path(ellipseIn: sphereRect)
+        ctx.drawLayer { inner in
+            inner.clip(to: spherePath)
 
-        // 3. Acoustic shockwave ripples
-        if state == "speaking" || state == "listening" || state == "thinking" || visionActive {
-            for k in 0..<2 {
-                let rawP = (t * 0.42 + Double(k) * 0.5).truncatingRemainder(dividingBy: 1.0)
-                let p = rawP < 0 ? rawP + 1.0 : rawP
-                let rr = baseR * (1.03 + p * 0.46)
-                let rRect = CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)
-                ctx.stroke(Path(ellipseIn: rRect), with: .color(primary.opacity((1.0 - p) * 0.52)), lineWidth: max(1.0, 2.6 - p * 1.6))
-            }
-        }
-
-        // 4. Rotating Live Vision Bezel
-        if visionActive {
-            let haloR = baseR * 1.18
-            let hRect = CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2, height: haloR * 2)
-            let ang = t * 1.3
-            let haloGrad = Gradient(colors: [OmniTheme.auroraTeal, OmniTheme.sapphire, OmniTheme.goldChampagne.opacity(0.75)])
-            ctx.stroke(
-                Path(ellipseIn: hRect),
-                with: .linearGradient(
-                    haloGrad,
-                    startPoint: CGPoint(x: cx + cos(ang) * haloR, y: cy + sin(ang) * haloR),
-                    endPoint: CGPoint(x: cx - cos(ang) * haloR, y: cy - sin(ang) * haloR)
-                ),
-                lineWidth: 2.8
-            )
-        }
-
-        // 5. Triple counter-rotating harmonic Liquid Aurora plasma membranes
-        let phase = t * (1.6 + energy * 3.2)
-        let amp1 = 2.6 + energy * 11.5
-        let amp2 = 1.8 + energy * 6.5
-        let steps = 64
-
-        for layer in 0..<3 {
-            var path = Path()
-            let layerD = Double(layer)
-            let dir = (layer % 2 == 0) ? 1.0 : -1.0
-            let freq1 = 3.0 + layerD
-            let phase1 = dir * phase * (1.0 + layerD * 0.28)
-            let phase2 = dir * phase * 0.78
-            let radiusOffset = layerD * (minSide * 0.022)
-
-            for i in 0...steps {
-                let angle = (Double(i) / Double(steps)) * Double.pi * 2.0
-                let w1 = sin(angle * freq1 + phase1) * amp1
-                let w2 = cos(angle * 2.0 - phase2) * amp2
-                let r = baseR - radiusOffset + w1 + w2
-                let pt = CGPoint(x: cx + cos(angle) * r, y: cy + sin(angle) * r)
-                if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
-            }
-            path.closeSubpath()
-
-            let grad: Gradient = {
-                switch layer {
-                case 0: return Gradient(colors: [primary.opacity(0.80), Color.indigo.opacity(0.72)])
-                case 1: return Gradient(colors: [(visionActive ? OmniTheme.auroraTeal : OmniTheme.sapphire).opacity(0.45), primary.opacity(0.42)])
-                default: return Gradient(colors: [OmniTheme.goldChampagne.opacity(0.30), OmniTheme.sapphire.opacity(0.30)])
-                }
-            }()
-            ctx.fill(
-                path,
-                with: .linearGradient(
-                    grad,
-                    startPoint: CGPoint(x: cx - baseR, y: cy - baseR),
-                    endPoint: CGPoint(x: cx + baseR, y: cy + baseR)
+            // Deep obsidian jewel core
+            inner.fill(
+                spherePath,
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: Color(hex: 0x0D142B), location: 0.0),
+                        .init(color: Color(hex: 0x060916), location: 0.62),
+                        .init(color: Color(hex: 0x02040A), location: 1.0)
+                    ]),
+                    center: CGPoint(x: cx - sphereR * 0.15, y: cy - sphereR * 0.18),
+                    startRadius: 0,
+                    endRadius: sphereR * 1.25
                 )
             )
-        }
 
-        // 6. Refractive obsidian glass core + inner rim + curved top-left specular crescent
-        let coreR = baseR * 0.78
-        let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
-        let coreGrad = Gradient(colors: [Color.white.opacity(0.24), primary.opacity(0.22), Color(hex: 0x060A14).opacity(0.92)])
-        ctx.fill(
-            Path(ellipseIn: coreRect),
-            with: .radialGradient(coreGrad, center: CGPoint(x: cx - coreR * 0.28, y: cy - coreR * 0.30), startRadius: 1, endRadius: coreR * 1.15)
-        )
-        let rimGrad = Gradient(colors: [Color.white.opacity(0.42), OmniTheme.goldChampagne.opacity(0.22), primary.opacity(0.26)])
-        ctx.stroke(
-            Path(ellipseIn: coreRect),
-            with: .linearGradient(rimGrad, startPoint: CGPoint(x: cx - coreR, y: cy - coreR), endPoint: CGPoint(x: cx + coreR, y: cy + coreR)),
-            lineWidth: 1.4
-        )
+            // 5 Stretched Elliptical Gaussian Silk Plasma Waves (.screen optical blending!)
+            inner.drawLayer { light in
+                light.blendMode = .screen
+                drawSilkWave(ctx: &light, cx: cx, cy: cy, sphereR: sphereR,
+                             ox: sin(t * 0.42 - 1.1) * 0.34, oy: cos(t * 0.50 + 0.6) * 0.32 + 0.14,
+                             rx: 1.08, ry: 0.74, angleDeg: -18 + sin(t * 0.30) * 18,
+                             color: colC, opacity: min(0.84, 0.56 + energy * 0.25))
+                drawSilkWave(ctx: &light, cx: cx, cy: cy, sphereR: sphereR,
+                             ox: cos(t * 0.68 + 0.2) * 0.24, oy: sin(t * 0.58 + 1.0) * 0.24 + 0.08,
+                             rx: 1.32, ry: 0.34 + energy * 0.09, angleDeg: -24 + sin(t * 0.45) * 16,
+                             color: colA, opacity: min(0.90, 0.64 + energy * 0.24))
+                drawSilkWave(ctx: &light, cx: cx, cy: cy, sphereR: sphereR,
+                             ox: cos(-t * 0.56 + 2.3) * 0.22, oy: sin(t * 0.72 - 0.4) * 0.26 - 0.06,
+                             rx: 1.24, ry: 0.38 + energy * 0.08, angleDeg: 64 + cos(t * 0.38) * 18,
+                             color: colB, opacity: min(0.88, 0.60 + energy * 0.24))
+                drawSilkWave(ctx: &light, cx: cx, cy: cy, sphereR: sphereR,
+                             ox: cos(t * 0.92 + 0.5) * 0.16, oy: sin(t * 0.84 + 1.3) * 0.18,
+                             rx: 0.92, ry: 0.20 + energy * 0.06, angleDeg: -22 + sin(t * 0.55) * 20,
+                             color: colAccent, opacity: min(0.70, 0.33 + energy * 0.34))
+                drawSilkWave(ctx: &light, cx: cx, cy: cy, sphereR: sphereR,
+                             ox: -cos(t * 0.78) * 0.32, oy: sin(t * 0.64 + 2.2) * 0.28,
+                             rx: 0.78, ry: 0.42, angleDeg: 118 + sin(t * 0.32) * 14,
+                             color: colA, opacity: min(0.56, 0.26 + energy * 0.24))
+            }
 
-        var crescent = Path()
-        crescent.addArc(
-            center: CGPoint(x: cx, y: cy),
-            radius: coreR * 0.84,
-            startAngle: .degrees(205),
-            endAngle: .degrees(272),
-            clockwise: false
-        )
-        ctx.stroke(crescent, with: .color(Color.white.opacity(0.48)), style: StrokeStyle(lineWidth: max(1.6, minSide * 0.013), lineCap: .round))
+            // Thick-crystal interior edge absorption
+            inner.fill(
+                spherePath,
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: .clear, location: 0.56),
+                        .init(color: Color(hex: 0x03050C).opacity(0.10), location: 0.80),
+                        .init(color: Color(hex: 0x02040B).opacity(0.58), location: 0.965)
+                    ]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: 0,
+                    endRadius: sphereR
+                )
+            )
 
-        // 7. Orbiting champagne-gold & aurora glints
-        if minSide >= 125 {
-            for i in 0..<4 {
-                let a = t * (0.45 + Double(i) * 0.1) + Double(i) * 1.57
-                let dist = bezelR + minSide * 0.024 * sin(t * 1.4 + Double(i))
-                let px = cx + cos(a) * dist
-                let py = cy + sin(a) * dist
-                let pr = 1.8 + Double(i % 2) * 0.8
-                let c = (i % 2 == 0) ? OmniTheme.goldChampagne : primary
-                ctx.fill(Path(ellipseIn: CGRect(x: px - pr, y: py - pr, width: pr * 2, height: pr * 2)), with: .color(c.opacity(0.78)))
+            // Inward-feathered dual-hemisphere optical Fresnel glass shell + soft upper-left sheen
+            inner.drawLayer { shell in
+                shell.blendMode = .screen
+                let peakUL = visionActive ? 0.72 : 0.58
+                shell.fill(
+                    spherePath,
+                    with: .radialGradient(
+                        Gradient(stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: 0.76),
+                            .init(color: colA.opacity(0.19), location: 0.89),
+                            .init(color: Color(hex: 0xD8F8FF).opacity(peakUL), location: 0.978),
+                            .init(color: colA.opacity(0.16), location: 1.0)
+                        ]),
+                        center: CGPoint(x: cx + sphereR * 0.065, y: cy + sphereR * 0.065),
+                        startRadius: 0,
+                        endRadius: sphereR
+                    )
+                )
+                let peakLR = visionActive ? 0.65 : 0.55
+                shell.fill(
+                    spherePath,
+                    with: .radialGradient(
+                        Gradient(stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: 0.77),
+                            .init(color: colB.opacity(0.20), location: 0.90),
+                            .init(color: colB.opacity(peakLR), location: 0.98),
+                            .init(color: colB.opacity(0.14), location: 1.0)
+                        ]),
+                        center: CGPoint(x: cx - sphereR * 0.07, y: cy - sphereR * 0.07),
+                        startRadius: 0,
+                        endRadius: sphereR
+                    )
+                )
+                drawSilkWave(ctx: &shell, cx: cx, cy: cy, sphereR: sphereR,
+                             ox: -0.32, oy: -0.44, rx: 0.42, ry: 0.14, angleDeg: -36,
+                             color: .white, opacity: 0.42)
             }
         }
     }
 
     public var body: some View {
         let energy = currentEnergy
-        let primary = primaryColor
         return TimelineView(.animation) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             GeometryReader { geo in
-                let compact = min(geo.size.width, geo.size.height) < 120
+                let showIdleMark = (state == "idle") && min(geo.size.width, geo.size.height) >= 135
                 ZStack {
                     Canvas { ctx, size in
                         var mutableCtx = ctx
-                        drawOrb(ctx: &mutableCtx, size: size, t: t, energy: energy, primary: primary)
+                        drawOrb(ctx: &mutableCtx, size: size, rawT: t, energy: energy)
                     }
 
-                    VStack(spacing: 3) {
-                        Text(label)
-                            .font(.system(size: compact ? 11.5 : 14.5, weight: .bold))
-                            .tracking(2.2)
-                            .foregroundColor(OmniTheme.textPlatinum)
-                            .shadow(color: .black.opacity(0.6), radius: 6)
-
-                        if !compact && !subLabel.isEmpty {
-                            Text(subLabel)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .tracking(0.8)
-                                .foregroundColor(state == "idle" ? OmniTheme.goldChampagne : OmniTheme.textSilver)
-                        }
+                    if showIdleMark {
+                        Text("LIVE")
+                            .font(.system(size: 13.5, weight: .light, design: .default))
+                            .tracking(4.5)
+                            .foregroundColor(OmniTheme.textPlatinum.opacity(0.90))
+                            .shadow(color: Color.black.opacity(0.75), radius: 8, y: 1)
+                            .transition(.opacity)
                     }
                 }
             }

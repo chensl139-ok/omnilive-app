@@ -1,21 +1,38 @@
 <div align="center">
 
+<img src="docs/images/v410-app-icon.png" alt="OmniLive Flagship Icon" width="112" style="border-radius: 26px;" />
+
 # OmniLive
 
-**Obsidian Titanium · 全双工实时多模态 AI 手机客户端（Android 原生 · iOS 原生 · Web PWA）**
+**Obsidian Titanium · Lumina 3.1 全双工实时多模态 AI 手机客户端（Android 原生 · iOS 原生 · Web PWA）**
 
 原生直连 **MOSS-Live / Gemini Live / OpenAI Realtime / 通义千问 Qwen-Omni / 豆包 Realtime / 自定义 WSS**  
-「曜石钛金 · 极光玻璃」视觉体系 · UDF/MVVM 单向数据流架构 · 离线 KaTeX/Mermaid 交互白板 · 跨 App 灵动胶囊与鎏金圈画 · 高精度 AI 手机操控
+全新 3D 光学水晶图标 · **Lumina 3.1 流体声纹光球** · Phone Agent 3.0 确定性杀后台 & 点按精度 3.0 · 离线 KaTeX/Mermaid 交互白板 · 跨 App 灵动胶囊
 
-[![Version](https://img.shields.io/badge/release-v4.0.0-E5C98B?style=flat-square)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
+[![Version](https://img.shields.io/badge/release-v4.1.0-E5C98B?style=flat-square)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![Android](https://img.shields.io/badge/Android-Kotlin%20UDF%20APK-34D399?style=flat-square&logo=android&logoColor=white)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20%2B%20ReplayKit%20IPA-60A5FA?style=flat-square&logo=apple&logoColor=white)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![Tests](https://img.shields.io/badge/Tests-114%20Passed-2DD4BF?style=flat-square)](#源码编译与自动化测试)
 [![Zero Key](https://img.shields.io/badge/Security-Zero%20Embedded%20API%20Keys-F59E0B?style=flat-square)](#安全与隐私说明)
 
-[下载 v4.0.0 安装包 (Android APK / iOS IPA)](https://github.com/chensl139-ok/omnilive-app/releases/latest) · [实机视觉效果](#实机视觉与交互效果) · [v4.0 核心升级](#v400-极简旗舰界面--phone-agent-30-与点按精度-30) · [技术架构](#udf--mvvm-双端架构) · [安装指南](#安装与使用指南)
+[下载 v4.1.0 安装包 (Android APK / iOS IPA)](https://github.com/chensl139-ok/omnilive-app/releases/latest) · [图标与 Lumina 3.1 动效](#v410-品牌图标与-lumina-31-光学流体动效升级) · [实机视觉效果](#实机视觉与交互效果) · [v4.0 核心能力](#v400-极简旗舰界面--phone-agent-30-与点按精度-30) · [安装指南](#安装与使用指南)
 
 </div>
+
+---
+
+## v4.1.0 品牌图标与 Lumina 3.1 光学流体动效升级
+
+<div align="center">
+  <img src="docs/images/v410-lumina-orb-states.png" alt="Lumina 3.1 四态光学水晶流光球：待机 / 聆听 / 思考 / 回复" width="100%" /><br />
+  <sub><b>Lumina 3.1 光学水晶流体声纹球（左→右：待机 Idle · 聆听 Listening · 思考 Thinking · 回复 Speaking）</b><br/>告别粗糙多边形与刻度线，采用 Screen 光学混色、拉伸高斯丝绸流光波与内羽化双半球菲涅尔玻璃折射，与桌面 3D 光学水晶图标 1:1 同源</sub>
+</div>
+
+- **全新 3D 光学水晶流光桌面图标**：以深曜石水晶球为载体，内部体渲染交织极光青与兰花紫流光丝带，同步覆盖 **Android Adaptive 自适应图标 + 全密度 Mipmap**、**iOS `Assets.xcassets/AppIcon`（1024×1024）** 与 **Web PWA 图标**。
+- **全套应用内矢量图标精修**：全面替换早期实心厚重图标，统一为 `1.75dp` 圆角细线风格（设置、操控、镜头、麦克风、键盘、通话、共享屏幕等）。
+- **Lumina 3.1 流体声纹球 & 沉浸式动效**：
+  - Android & iOS 双端同步引入时间步长无关（支持 60/90/120Hz OLED）的临界阻尼弹簧声学物理，实时通话态自动隐去球内拥挤文字，呈现纯净无遮挡的流动水晶光球。
+  - 新增 **OLED 氛围极光背景层（`AmbientAuroraView`）**、400ms 苹果级缓动弹簧布局切换（`idleDock ↔ liveDock` / 声纹球缩放 / 实时任务脉冲点）与 **5 柱渐变灵动胶囊声波条**。
 
 ---
 
@@ -143,13 +160,13 @@ flowchart TB
 
 ### 方式一：直接下载安装包（推荐）
 
-前往 [**GitHub Releases**](https://github.com/chensl139-ok/omnilive-app/releases/latest) 下载 `v4.0.0` 最新版本：
+前往 [**GitHub Releases**](https://github.com/chensl139-ok/omnilive-app/releases/latest) 下载 `v4.1.0` 最新版本：
 
-1. **Android 手机**：下载 `OmniLive-android-v4.0.0.apk` 直接安装。
+1. **Android 手机**：下载 `OmniLive-android-v4.1.0.apk` 直接安装。
    - 打开 App → 点击右上角设置填入你的 API Key 并一键测速（内置「环境检查 / 会话历史 / 协议日志」快捷入口）。
    - 如需跨 App 灵动胶囊、圈画提问与 Phone Agent 3.0 操控/杀后台，按提示开启系统无障碍中的 **「OmniLive AI 手机操控服务」**。
-   - 轻点居中极光球、「开始对话」大胶囊或任意 2×2 核心场景卡即可开始实时对话、白板讲题、清后台或操控手机。
-2. **iPhone（iOS 16+）**：下载 `OmniLive-ios-v4.0.0-unsigned.ipa`。
+   - 轻点居中 Lumina 3.1 水晶光球、「开始对话」大胶囊或任意 2×2 核心场景卡即可开始实时对话、白板讲题、清后台或操控手机。
+2. **iPhone（iOS 16+）**：下载 `OmniLive-ios-v4.1.0-unsigned.ipa`。
    - 使用 **Sideloadly / AltStore / 爱思助手** 签入个人 Apple ID 安装到手机，或在 macOS Xcode 中打开 `ios-app/OmniLive.xcodeproj` 真机运行。
    - 同步支持极简曜石首页、全双工蓝牙通话、离线 KaTeX/Mermaid 交互白板、圈画提问、历史归档、实时 H.264 镜头推流与 ReplayKit 全屏广播。
 

@@ -1,6 +1,9 @@
 package com.omnilive.app
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,12 +19,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.util.Base64
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -93,6 +100,11 @@ class MainActivity : AppCompatActivity() {
     private val stagePromptOverlay = StagePromptOverlay()
     private val transcriptAdapter = TranscriptAdapter()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val appleSpringCurve = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private var orbAnimator: ValueAnimator? = null
+    private var orbTargetPx: Int = -1
+    private var agentPulseAnim: ObjectAnimator? = null
+    private var lastLayoutTransitionKey: String = ""
 
     private var activeAdapter: LiveProviderAdapter? = null
     private var negotiatedVideo: NegotiatedVideo? = null
@@ -232,16 +244,31 @@ class MainActivity : AppCompatActivity() {
         binding.btnTorch.text = if (st.cameraTorchOn) "关补光" else "补光"
         binding.btnTorch.setTextColor(if (st.cameraTorchOn) DesignTokens.GOLD_CHAMPAGNE else DesignTokens.TEXT_PLATINUM)
 
-        // Voice Orb state & smooth size + balanced idle margin vs compact live margin
+        // Voice Orb & Ambient OLED Atmosphere + silky spring layout transitions
+        val effectiveOrbState = if (st.isIdle) "idle" else st.orbState
+        binding.ambientAurora.setAtmosphereState(effectiveOrbState, st.visionLiveStreaming)
         binding.voiceOrb.setVisionActive(st.visionLiveStreaming)
-        binding.voiceOrb.setOrbState(if (st.isIdle) "idle" else st.orbState, st.providerAccentHex)
-        val orbLp = binding.voiceOrb.layoutParams as? android.widget.LinearLayout.LayoutParams
-        val targetTopMargin = DesignTokens.dp(this, if (st.isIdle && !st.showTranscripts) 42 else 4)
-        if (orbLp != null && orbLp.topMargin != targetTopMargin) {
-            orbLp.topMargin = targetTopMargin
-            binding.voiceOrb.layoutParams = orbLp
+        binding.voiceOrb.setOrbState(effectiveOrbState, st.providerAccentHex)
+
+        val transitionKey = "${st.isIdle}|${st.showTranscripts}|${st.textComposerVisible}|${st.showAgentLiveBar}|${st.isCameraActive}"
+        if (lastLayoutTransitionKey.isNotEmpty() && lastLayoutTransitionKey != transitionKey) {
+            TransitionManager.beginDelayedTransition(
+                binding.mainContentRoot,
+                AutoTransition().apply {
+                    duration = 280L
+                    interpolator = appleSpringCurve
+                    excludeTarget(binding.voiceOrb, true)
+                    excludeTarget(binding.rvTranscripts, true)
+                }
+            )
         }
-        resizeOrb(if (st.isLive && st.textComposerVisible && !st.isCameraActive) 72 else st.orbSizeDp)
+        lastLayoutTransitionKey = transitionKey
+
+        val targetTopMargin = DesignTokens.dp(this, if (st.isIdle && !st.showTranscripts) 42 else 4)
+        resizeOrb(
+            dp = if (st.isLive && st.textComposerVisible && !st.isCameraActive) 76 else st.orbSizeDp,
+            topMarginPx = targetTopMargin
+        )
 
         // Mutually exclusive Center Stage (Editorial Bento Launchpad vs Transcript Stream)
         binding.launchpadStage.visibility = if (st.showTranscripts) View.GONE else View.VISIBLE
@@ -259,10 +286,32 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.OVAL
                 setColor(dotColor)
             }
+            if (st.activeAgentRunning) {
+                if (agentPulseAnim?.isRunning != true) {
+                    agentPulseAnim = ObjectAnimator.ofPropertyValuesHolder(
+                        binding.agentLiveDot,
+                        PropertyValuesHolder.ofFloat(View.SCALE_X, 0.82f, 1.38f),
+                        PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.82f, 1.38f),
+                        PropertyValuesHolder.ofFloat(View.ALPHA, 0.45f, 1.0f)
+                    ).apply {
+                        duration = 680L
+                        repeatCount = ValueAnimator.INFINITE
+                        repeatMode = ValueAnimator.REVERSE
+                        start()
+                    }
+                }
+            } else {
+                agentPulseAnim?.cancel()
+                binding.agentLiveDot.scaleX = 1f
+                binding.agentLiveDot.scaleY = 1f
+                binding.agentLiveDot.alpha = 1f
+            }
             val stepNum = st.activeAgentStepCount.coerceAtLeast(1).toString().padStart(2, '0')
             binding.tvAgentLiveStep.text = if (st.activeAgentRunning) "STEP $stepNum · RUN" else "STEP $stepNum"
             binding.tvAgentLiveStep.setTextColor(dotColor)
             binding.tvAgentLiveText.text = st.activeAgentSummary
+        } else {
+            agentPulseAnim?.cancel()
         }
         transcriptAdapter.submitList(st.transcripts)
 
@@ -1141,13 +1190,29 @@ class MainActivity : AppCompatActivity() {
         toast(if (approved) "已允许执行" else "已拒绝本次操作")
     }
 
-    private fun resizeOrb(dp: Int) {
-        val px = DesignTokens.dp(this, dp)
-        val lp = binding.voiceOrb.layoutParams
-        if (lp.width != px || lp.height != px) {
-            lp.width = px
-            lp.height = px
-            binding.voiceOrb.layoutParams = lp
+    private fun resizeOrb(dp: Int, topMarginPx: Int) {
+        val targetPx = DesignTokens.dp(this, dp)
+        val lp = binding.voiceOrb.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (orbTargetPx == targetPx && lp.topMargin == topMarginPx) return
+        val startSize = if (lp.width > 0) lp.width else targetPx
+        val startTop = lp.topMargin
+        orbTargetPx = targetPx
+        orbAnimator?.cancel()
+        if (startSize == targetPx && startTop == topMarginPx) return
+        orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 380L
+            interpolator = appleSpringCurve
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                val curSize = (startSize + (targetPx - startSize) * f).toInt()
+                val curTop = (startTop + (topMarginPx - startTop) * f).toInt()
+                val curLp = binding.voiceOrb.layoutParams as? LinearLayout.LayoutParams ?: return@addUpdateListener
+                curLp.width = curSize
+                curLp.height = curSize
+                curLp.topMargin = curTop
+                binding.voiceOrb.layoutParams = curLp
+            }
+            start()
         }
     }
 
@@ -1156,6 +1221,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        orbAnimator?.cancel()
+        agentPulseAnim?.cancel()
         mainHandler.removeCallbacks(telemetryTick)
         stageBoardDialog.destroy()
         stagePromptOverlay.dismiss()

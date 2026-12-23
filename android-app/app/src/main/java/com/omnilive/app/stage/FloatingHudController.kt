@@ -103,7 +103,7 @@ class FloatingHudController(private val serviceContext: Context) {
                 leadBox.addView(dot)
 
                 val bars = HudLevelBarsView(serviceContext).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(13)).apply { marginEnd = dp(5) }
+                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(14)).apply { marginEnd = dp(6) }
                 }
                 levelBarsView = bars
                 leadBox.addView(bars)
@@ -311,19 +311,17 @@ class FloatingHudController(private val serviceContext: Context) {
 
     private class HudLevelBarsView(ctx: Context) : View(ctx) {
         private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E5C98B")
             style = Paint.Style.FILL
         }
         private val rect = RectF()
-        private var level = 0.08f
+        private var targetLevel = 0.12f
+        private var smoothLevel = 0.12f
+        private var aiSpeaking = false
         private var phase = 0f
 
         fun setLevel(rawLevel: Float, isAiSpeaking: Boolean) {
-            val clamped = rawLevel.coerceIn(0.05f, 1f)
-            level = level * 0.55f + clamped * 0.45f
-            phase += 0.55f
-            barPaint.color = if (isAiSpeaking) Color.parseColor("#34D399") else Color.parseColor("#E5C98B")
-            invalidate()
+            targetLevel = rawLevel.coerceIn(0.08f, 1f)
+            aiSpeaking = isAiSpeaking
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -331,18 +329,29 @@ class FloatingHudController(private val serviceContext: Context) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val count = 4
-            val gap = w * 0.14f
+            smoothLevel += (targetLevel - smoothLevel) * 0.22f
+            phase += 0.14f + smoothLevel * 0.24f
+
+            barPaint.shader = android.graphics.LinearGradient(
+                0f, 0f, 0f, h,
+                if (aiSpeaking) Color.parseColor("#22E6D6") else Color.parseColor("#34D399"),
+                if (aiSpeaking) Color.parseColor("#60A5FA") else Color.parseColor("#E5C98B"),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+
+            val count = 5
+            val gap = w * 0.10f
             val barW = (w - gap * (count - 1)) / count
-            val multipliers = floatArrayOf(0.55f, 1.0f, 0.82f, 0.62f)
+            val multipliers = floatArrayOf(0.52f, 0.86f, 1.0f, 0.80f, 0.56f)
             for (i in 0 until count) {
-                val wave = 0.72f + 0.28f * kotlin.math.sin(phase + i * 1.15f)
-                val barH = (h * (0.22f + level * 0.78f * multipliers[i] * wave)).coerceIn(h * 0.2f, h)
+                val wave = 0.65f + 0.35f * kotlin.math.sin(phase + i * 0.95f)
+                val barH = (h * (0.24f + smoothLevel * 0.76f * multipliers[i] * wave)).coerceIn(h * 0.22f, h)
                 val left = i * (barW + gap)
                 val top = (h - barH) / 2f
                 rect.set(left, top, left + barW, top + barH)
                 canvas.drawRoundRect(rect, barW / 2f, barW / 2f, barPaint)
             }
+            postInvalidateOnAnimation()
         }
     }
 

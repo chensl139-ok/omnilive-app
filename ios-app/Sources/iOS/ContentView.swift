@@ -53,7 +53,7 @@ public struct ContentView: View {
                 .frame(width: orbDimension, height: orbDimension)
                 .contentShape(Circle())
                 .onTapGesture { vm.handleOrbTap() }
-                .animation(.easeInOut(duration: 0.25), value: orbDimension)
+                .animation(.spring(response: 0.46, dampingFraction: 0.84), value: orbDimension)
 
                 if vm.showingTranscriptStage || vm.cameraEngine.isActive {
                     transcriptStage
@@ -138,24 +138,37 @@ public struct ContentView: View {
         }
     }
 
+    private var ambientTint: Color {
+        if vm.isVisionLive { return OmniTheme.auroraTeal }
+        switch vm.orbState {
+        case "listening": return OmniTheme.emerald
+        case "thinking": return OmniTheme.violet
+        case "speaking": return OmniTheme.sapphire
+        case "connecting": return OmniTheme.goldChampagne
+        default: return OmniTheme.sapphire
+        }
+    }
+
     private var backdropLayer: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(hex: 0x0A1020), Color(hex: 0x060A14), Color(hex: 0x03050A)],
+                colors: [Color(hex: 0x080D1B), Color(hex: 0x050812), Color(hex: 0x03050B)],
                 startPoint: .top,
                 endPoint: .bottom
             ).ignoresSafeArea()
             RadialGradient(
-                colors: [OmniTheme.sapphire.opacity(0.14), Color.indigo.opacity(0.06), .clear],
-                center: UnitPoint(x: 0.5, y: 0.16),
+                colors: [ambientTint.opacity(vm.callState == "live" ? 0.20 : 0.14), Color.indigo.opacity(0.06), .clear],
+                center: UnitPoint(x: 0.5, y: 0.18),
                 startRadius: 10,
                 endRadius: 360
-            ).ignoresSafeArea()
+            )
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.6), value: vm.orbState)
             RadialGradient(
-                colors: [OmniTheme.goldChampagne.opacity(0.09), .clear],
-                center: UnitPoint(x: 0.85, y: 0.08),
+                colors: [OmniTheme.violet.opacity(0.09), .clear],
+                center: UnitPoint(x: 0.82, y: 0.28),
                 startRadius: 5,
-                endRadius: 240
+                endRadius: 260
             ).ignoresSafeArea()
         }
     }

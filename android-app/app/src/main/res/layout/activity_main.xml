@@ -4,6 +4,12 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_backdrop">
 
+    <!-- Living OLED Atmospheric Mist synced to live call state -->
+    <com.omnilive.app.ui.AmbientAuroraView
+        android:id="@+id/ambientAurora"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
     <!-- Full-bleed Camera2 real-time vision preview layer -->
     <FrameLayout
         android:id="@+id/cameraStage"
@@ -24,6 +30,7 @@
 
     <!-- Foreground Main UI -->
     <LinearLayout
+        android:id="@+id/mainContentRoot"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fitsSystemWindows="true"
