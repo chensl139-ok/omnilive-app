@@ -122,6 +122,10 @@ public final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataO
         }
     }
 
+    public func captureLatestUIImage() -> UIImage? {
+        latestImage
+    }
+
     public func captureSnapshotDataUrl() -> String? {
         guard let img = latestImage, let jpeg = resizedJpeg(img, maxSide: 960, quality: 0.82) else { return nil }
         return "data:image/jpeg;base64,\(jpeg.base64EncodedString())"

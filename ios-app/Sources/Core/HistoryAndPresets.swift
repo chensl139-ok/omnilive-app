@@ -220,6 +220,8 @@ public final class QuickPresetStore: ObservableObject {
         [
             QuickPreset(id: "ios_camera", emoji: "👁️", title: "镜头实时问答", subtitle: "硬件 H.264 实时视觉流", actionType: "camera", builtIn: true),
             QuickPreset(id: "ios_screen", emoji: "🖥️", title: "共享屏幕协作", subtitle: "ReplayKit 横竖屏自适应", actionType: "screen", builtIn: true),
+            QuickPreset(id: "ios_board", emoji: "🧮", title: "AI 白板讲题演示", subtitle: "LaTeX 公式 + Mermaid 流程图", actionType: "prompt", promptText: "请调用 stage_show_board 打开交互白板，用清晰的 LaTeX 公式简短讲一下欧拉公式的核心思想，并附一张 Mermaid 流程图，同时用自然口语讲解。", builtIn: true),
+            QuickPreset(id: "ios_lasso", emoji: "✏️", title: "圈画图片提问", subtitle: "镜头定格或相册手绘圈出重点", actionType: "lasso", builtIn: true),
             QuickPreset(id: "ios_english", emoji: "🗣️", title: "英文口语陪练", subtitle: "AirPods 自然对话随时打断", actionType: "prompt", promptText: "请作为我的母语级英语口语私教，用简短自然的英文和我聊天，并在我表达不地道时用中文一句话温和纠正。", builtIn: true),
             QuickPreset(id: "ios_phone", emoji: "📱", title: "iPhone 快捷操控", subtitle: "快捷指令与 25+ App 唤起", actionType: "phone_sheet", builtIn: true)
         ]

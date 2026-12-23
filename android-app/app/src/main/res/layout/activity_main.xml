@@ -180,7 +180,7 @@
                     android:id="@+id/tvSubMeta"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="v2.0 原生直连 · 实时音视频理解 · 高精度 AI 操控"
+                    android:text="v3.0 灵动胶囊 · 圈画提问 · AI 交互白板 · 精准操控"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp" />
 
@@ -395,6 +395,25 @@
             </LinearLayout>
         </FrameLayout>
 
+        <!-- Minimized Stage Board Quick-Restore Bar -->
+        <TextView
+            android:id="@+id/tvStageBoardMiniBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_vision_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="7dp"
+            android:text="📋 AI 交互白板已收起（轻点展开查看公式与图表）"
+            android:textColor="#7DD3FC"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- Action / Usage Banner -->
         <TextView
             android:id="@+id/tvBanner"
@@ -518,6 +537,32 @@
                     android:paddingHorizontal="11dp"
                     android:text="🖥️ 共享屏幕"
                     android:textColor="#BAE6FD"
+                    android:textSize="11.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnScreenLasso"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_pill"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="11dp"
+                    android:text="✏️ 圈画提问"
+                    android:textColor="#7DD3FC"
+                    android:textSize="11.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnStageBoard"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_pill"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="11dp"
+                    android:text="📋 白板"
+                    android:textColor="#6EE7B7"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton

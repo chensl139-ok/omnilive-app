@@ -346,4 +346,67 @@ class MossProtocolMockTest {
             assertTrue(badRes.summary.contains("401"))
         }
     }
+
+    @Test
+    fun mossStageBoardPromptAndAnnotationToolsRoundtripOverMockWebSocket() {
+        val executedTools = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val outputsDoneLatch = CountDownLatch(3)
+
+        LocalMockServer(wsHandler = { conn, text ->
+            val j = JSONObject(text)
+            when (j.optString("action")) {
+                "attach_session" -> conn.sendText("""{"action":"session_attached","data":{"session_id":"sid-stage-1"}}""")
+                "change_voice" -> conn.sendText("""{"action":"voice_changed","data":{"name":"v-1"}}""")
+                "session.update" -> conn.sendText("""{"action":"session.updated","data":{"error":""}}""")
+                "media.configure" -> {
+                    conn.sendText("""{"action":"media.configured","data":{"error":"","output_audio":{"sample_rate":48000}}}""")
+                    conn.sendText("""{"action":"response.function_call_arguments.done","data":{"call_id":"st-1","name":"stage_show_board","arguments":"{\"title\":\"欧拉公式\",\"markdown\":\"Euler: e^(i*pi)+1=0\"}"}}""")
+                    conn.sendText("""{"action":"response.function_call_arguments.done","data":{"call_id":"st-2","name":"stage_prompt_user","arguments":"{\"title\":\"下一步\",\"options\":[\"继续推导\",\"画流程图\"]}"}}""")
+                    conn.sendText("""{"action":"response.function_call_arguments.done","data":{"call_id":"st-3","name":"screen_annotate","arguments":"{\"annotations\":[{\"kind\":\"box\",\"grid_cell\":\"C4\",\"text\":\"点这里\"}]}"}}""")
+                }
+                "conversation.item.create" -> {
+                    val cid = j.optJSONObject("item")?.optString("call_id").orEmpty()
+                    if (cid in setOf("st-1", "st-2", "st-3")) {
+                        conn.sendText("""{"action":"conversation.item.created","data":{"item":{"call_id":"$cid"}}}""")
+                        outputsDoneLatch.countDown()
+                    }
+                }
+            }
+        }).use { srv ->
+            val settings = ProviderSettings(
+                providerId = "moss_live",
+                wsUrl = "ws://127.0.0.1:${srv.port}/v1/realtime",
+                apiKey = "test-mock-key",
+                model = "moss-live-1.1",
+                voiceId = "v-1"
+            )
+            val adapter = MossLiveAdapter(settings, phoneControlEnabled = true, listener = object : LiveAdapterListener {
+                override fun onSessionReady(info: SessionReadyInfo) {}
+                override fun onStatusChanged(state: String, detail: String) {}
+                override fun onTranscript(role: String, text: String, mode: String, final: Boolean, key: String) {}
+                override fun onAudioChunk(pcm: ByteArray, sampleRate: Int, runId: String, turnId: String, chunkId: String, requireAck: Boolean) {}
+                override fun onAudioDone(runId: String, turnId: String, requireAck: Boolean) {}
+                override fun onAudioStop(runId: String, turnId: String, reason: String, requireAck: Boolean) {}
+                override fun onUsageReceipt(audioMs: Long, videoMs: Long, searchCount: Int) {}
+                override fun onDebugLog(dir: String, event: String, summary: String) {}
+                override fun onError(code: String, message: String) {}
+                override suspend fun onExecuteTool(toolName: String, args: JSONObject): JSONObject {
+                    executedTools.add(toolName)
+                    return when (toolName) {
+                        "stage_show_board" -> JSONObject().put("ok", true).put("title", args.optString("title"))
+                        "stage_prompt_user" -> JSONObject().put("ok", true).put("selected", "继续推导")
+                        "screen_annotate" -> JSONObject().put("ok", true).put("count", args.optJSONArray("annotations")?.length() ?: 0)
+                        else -> JSONObject().put("ok", true)
+                    }
+                }
+            }, httpClient = httpClient)
+
+            adapter.connect()
+            assertTrue("Expected all 3 Stage tool outputs returned", outputsDoneLatch.await(6, TimeUnit.SECONDS))
+            assertTrue("stage_show_board" in executedTools)
+            assertTrue("stage_prompt_user" in executedTools)
+            assertTrue("screen_annotate" in executedTools)
+            adapter.close()
+        }
+    }
 }

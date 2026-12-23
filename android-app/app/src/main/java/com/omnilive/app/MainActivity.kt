@@ -55,7 +55,13 @@ import com.omnilive.app.providers.MossLiveAdapter
 import com.omnilive.app.providers.NegotiatedVideo
 import com.omnilive.app.providers.SessionReadyInfo
 import com.omnilive.app.service.LiveForegroundService
+import com.omnilive.app.stage.StageBoardDialog
+import com.omnilive.app.stage.StageBoardState
+import com.omnilive.app.stage.StagePromptOverlay
+import com.omnilive.app.stage.StagePromptRequest
+import com.omnilive.app.stage.VoiceIntentParser
 import com.omnilive.app.ui.OmniSheets
+import com.omnilive.app.ui.SetupWizardSheet
 import com.omnilive.app.ui.TranscriptAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -77,7 +83,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraEngine: CameraCaptureEngine
     private lateinit var screenEngine: ScreenShareEngine
     private lateinit var phoneController: PhoneAgentController
+    private lateinit var stageBoardDialog: StageBoardDialog
+    private val stagePromptOverlay = StagePromptOverlay()
     private val transcriptAdapter = TranscriptAdapter()
+    private var stageBoardState = StageBoardState()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debugLogs = mutableListOf<String>()
@@ -122,8 +131,13 @@ class MainActivity : AppCompatActivity() {
 
     private val uiTick = object : Runnable {
         override fun run() {
-            binding.voiceOrb.setLevels(audioEngine.inputLevel, audioEngine.outputLevel)
+            val inLv = audioEngine.inputLevel
+            val outLv = audioEngine.outputLevel
+            binding.voiceOrb.setLevels(inLv, outLv)
             if (callState == "live" && callStartMs > 0L) {
+                if (!activityForeground) {
+                    OmniAccessibilityService.instance?.updateHudAudioLevels(inLv, outLv)
+                }
                 val sec = ((System.currentTimeMillis() - callStartMs) / 1000).toInt()
                 val mm = (sec / 60).toString().padStart(2, '0')
                 val ss = (sec % 60).toString().padStart(2, '0')
@@ -156,6 +170,9 @@ class MainActivity : AppCompatActivity() {
         renderStageState()
         refreshMossVoices(silent = true)
         mainHandler.post(uiTick)
+        if (SetupWizardSheet.shouldAutoShow(this, configStore)) {
+            mainHandler.postDelayed({ openSetupWizard() }, 350L)
+        }
     }
 
     override fun onResume() {
@@ -167,13 +184,14 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         activityForeground = false
         if (callState == "live" && (screenEngine.isActive || configStore.phoneControlEnabled)) {
-            val label = if (screenEngine.isActive) "👁️ 共享屏幕中" else "🎙️ OmniLive 通话中"
+            val label = if (screenEngine.isActive) "盯屏中" else "聆听中"
             OmniAccessibilityService.instance?.showStatusPill(
                 message = label,
                 micMuted = micMuted,
                 statusDotColor = Color.parseColor("#10B981"),
                 onToggleMic = { toggleMicFromOverlay() },
                 onInterrupt = { runOnUiThread { manualInterrupt() } },
+                onStartLasso = { runOnUiThread { startScreenLassoFlow() } },
                 onEmergencyStop = { runOnUiThread { triggerEmergencyStop() } }
             )
         }
@@ -181,6 +199,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initEngines() {
+        stageBoardDialog = StageBoardDialog(
+            activity = this,
+            onMinimized = {
+                stageBoardState = stageBoardState.withMinimized(true)
+                updateStageBoardUi()
+            },
+            onClosed = {
+                stageBoardState = stageBoardState.withClosed()
+                updateStageBoardUi()
+            }
+        )
+
         phoneController = PhoneAgentController(this, configStore, object : PhoneControlUiBridge {
             override fun isActivityForeground(): Boolean = activityForeground
             override fun isMicMuted(): Boolean = micMuted
@@ -209,6 +239,33 @@ class MainActivity : AppCompatActivity() {
             override fun onToggleMicFromOverlay(): Boolean = toggleMicFromOverlay()
             override fun onInterruptFromOverlay() {
                 runOnUiThread { manualInterrupt() }
+            }
+            override fun onStartLassoFromOverlay() {
+                runOnUiThread { startScreenLassoFlow() }
+            }
+            override fun onStageBoardShow(title: String, markdown: String, mode: String) {
+                runOnUiThread {
+                    stageBoardState = stageBoardState.withShow(title, markdown, mode)
+                    stageBoardDialog.showOrUpdate(stageBoardState, append = false)
+                    updateStageBoardUi()
+                }
+            }
+            override fun onStageBoardUpdate(title: String?, markdown: String, append: Boolean) {
+                runOnUiThread {
+                    stageBoardState = stageBoardState.withUpdate(title, markdown, append)
+                    stageBoardDialog.showOrUpdate(stageBoardState, append = append)
+                    updateStageBoardUi()
+                }
+            }
+            override fun onStageBoardClose() {
+                runOnUiThread {
+                    stageBoardDialog.close()
+                }
+            }
+            override fun onStagePromptRequested(req: StagePromptRequest, onSelected: (String?) -> Unit) {
+                runOnUiThread {
+                    stagePromptOverlay.showInApp(this@MainActivity, req, onSelected)
+                }
             }
         })
 
@@ -351,6 +408,17 @@ class MainActivity : AppCompatActivity() {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             toggleScreenShare()
         }
+        binding.btnScreenLasso.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            startScreenLassoFlow()
+        }
+        binding.btnStageBoard.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            stageBoardDialog.reopenIfHasContent()
+        }
+        binding.tvStageBoardMiniBar.setOnClickListener {
+            stageBoardDialog.reopenIfHasContent()
+        }
         binding.btnGalleryAsk.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             openGalleryPicker()
@@ -415,7 +483,13 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnSettings.setOnClickListener { openSettings(configStore.activeProviderId) }
         binding.btnPhoneControl.setOnClickListener {
-            OmniSheets.showPhoneControlSheet(this, configStore, phoneController) { syncProviderHeader() }
+            OmniSheets.showPhoneControlSheet(
+                activity = this,
+                configStore = configStore,
+                phoneController = phoneController,
+                onStateChanged = { syncProviderHeader() },
+                onOpenSetupWizard = { openSetupWizard() }
+            )
         }
         binding.btnDebugLogs.setOnClickListener { OmniSheets.showDebugLogs(this, debugLogs) }
         binding.btnConfirmApprove.setOnClickListener { replyConfirm(true) }
@@ -506,7 +580,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun executePreset(p: QuickPreset) {
         when (p.actionType) {
-            "phone_sheet" -> OmniSheets.showPhoneControlSheet(this, configStore, phoneController) { syncProviderHeader() }
+            "phone_sheet" -> OmniSheets.showPhoneControlSheet(
+                activity = this,
+                configStore = configStore,
+                phoneController = phoneController,
+                onStateChanged = { syncProviderHeader() },
+                onOpenSetupWizard = { openSetupWizard() }
+            )
             "camera" -> if (callState == "live") {
                 if (!cameraEngine.isActive) toggleCamera()
             } else {
@@ -515,6 +595,12 @@ class MainActivity : AppCompatActivity() {
             }
             "screen" -> if (callState == "live") {
                 if (!screenEngine.isActive) toggleScreenShare()
+            } else {
+                pendingPreset = p
+                requestMicAndCall()
+            }
+            "lasso" -> if (callState == "live") {
+                startScreenLassoFlow()
             } else {
                 pendingPreset = p
                 requestMicAndCall()
@@ -630,6 +716,7 @@ class MainActivity : AppCompatActivity() {
                             when (preset.actionType) {
                                 "camera" -> toggleCamera()
                                 "screen" -> toggleScreenShare()
+                                "lasso" -> startScreenLassoFlow()
                                 "prompt" -> if (preset.promptText.isNotBlank()) {
                                     mainHandler.postDelayed({
                                         if (callState == "live") activeAdapter?.sendText(preset.promptText)
@@ -649,7 +736,14 @@ class MainActivity : AppCompatActivity() {
                             "speaking" -> Color.parseColor("#818CF8")
                             else -> Color.parseColor("#38BDF8")
                         }
-                        OmniAccessibilityService.instance?.updateStatusPillState(statusDotColor = dotColor)
+                        val hudLabel = when (state) {
+                            "listening" -> if (screenEngine.isActive) "盯屏聆听" else "聆听中"
+                            "thinking" -> "思考中"
+                            "reconnecting" -> "自动重连中"
+                            "speaking" -> "AI 回复中"
+                            else -> if (screenEngine.isActive) "盯屏中" else "通话中"
+                        }
+                        OmniAccessibilityService.instance?.updateStatusPillState(message = hudLabel, statusDotColor = dotColor)
                         if (state == "reconnecting") {
                             showBanner("🔄 $detail")
                         } else if (state == "closed" && callState != "idle") {
@@ -660,6 +754,9 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onTranscript(role: String, text: String, mode: String, final: Boolean, key: String) {
                     if (final && text.isNotBlank()) Log.i("OmniLive", "TRANSCRIPT [$role]: $text")
+                    if (role == "user" && final && text.isNotBlank()) {
+                        handleUserVoiceControlLoop(text)
+                    }
                     runOnUiThread {
                         showingTranscriptStage = true
                         renderStageState()
@@ -757,19 +854,24 @@ class MainActivity : AppCompatActivity() {
         screenEngine.stop()
         audioEngine.stop()
         hideConfirmCard()
+        stagePromptOverlay.dismiss()
+        stageBoardDialog.close()
         OmniAccessibilityService.instance?.hideStatusPill()
         OmniAccessibilityService.instance?.hideFloatingConfirm()
+        OmniAccessibilityService.instance?.hideFloatingStagePrompt()
+        OmniAccessibilityService.instance?.clearScreenAnnotations()
         LiveForegroundService.stop(this)
         binding.cameraStage.visibility = View.GONE
         binding.cameraToolbar.visibility = View.GONE
         binding.textComposer.visibility = View.GONE
         binding.tvVisionLiveBadge.visibility = View.GONE
+        binding.tvStageBoardMiniBar.visibility = View.GONE
         binding.voiceOrb.setVisionActive(false)
         pendingPreset = null
         // Keep transcripts cleanly visible if the call had messages (NO overlap with launchpad!)
         showingTranscriptStage = transcriptAdapter.itemCount > 0
         renderStageState()
-        binding.tvSubMeta.text = "v2.0 原生直连 · 实时音视频理解 · 高精度 AI 操控"
+        binding.tvSubMeta.text = "v3.0 灵动胶囊 · 圈画提问 · AI 交互白板 · 精准操控"
         setStatus("idle", label.ifBlank { "准备就绪 · 轻点声纹球或下方绿色通话键" })
         updateControls()
     }
@@ -936,10 +1038,118 @@ class MainActivity : AppCompatActivity() {
         setStatus("listening", "已手动打断，请继续说...")
     }
 
+    private fun openSetupWizard() {
+        SetupWizardSheet.show(
+            activity = this,
+            configStore = configStore,
+            phoneController = phoneController,
+            onOpenSettings = { openSettings(configStore.activeProviderId) },
+            onRequestMic = { requestMicAndCall() },
+            onVoicesSynced = { voices -> mossVoices = voices }
+        )
+    }
+
+    private fun updateStageBoardUi() {
+        val showMini = stageBoardState.hasContent() && stageBoardState.isVisible && stageBoardState.isMinimized
+        binding.tvStageBoardMiniBar.visibility = if (showMini) View.VISIBLE else View.GONE
+        if (showMini) {
+            binding.tvStageBoardMiniBar.text = "📋 白板：${stageBoardState.title}（轻点继续展开）"
+        }
+        binding.btnStageBoard.setBackgroundResource(
+            if (stageBoardState.hasContent() && stageBoardState.isVisible) R.drawable.bg_vision_pill else R.drawable.bg_pill
+        )
+    }
+
+    /**
+     * Mossdive Cross-App Circle-to-Ask (Screen Lasso):
+     * Captures a clean native screenshot via AccessibilityService, launches the translucent finger-draw
+     * ink overlay over the current screen, then pushes the annotated screenshot + normalized bbox prompt.
+     */
+    private fun startScreenLassoFlow() {
+        if (callState != "live") {
+            toast("请先发起通话后再使用圈画提问")
+            return
+        }
+        val svc = OmniAccessibilityService.instance
+        if (svc == null) {
+            toast("请先开启「OmniLive AI 手机操控服务」无障碍权限以支持跨 App 圈画")
+            openSetupWizard()
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val bmp = svc.captureCleanBitmap()
+            withContext(Dispatchers.Main) {
+                if (bmp == null) {
+                    toast("暂无法截取当前屏幕，请稍后再试")
+                    return@withContext
+                }
+                svc.startScreenLasso(
+                    baseScreenshot = bmp,
+                    onComplete = { dataUrl, bounds ->
+                        val prompt = bounds.buildPromptInstruction()
+                        activeAdapter?.sendImageSnapshot(dataUrl, prompt)
+                        runOnUiThread {
+                            showingTranscriptStage = true
+                            renderStageState()
+                            val count = transcriptAdapter.upsert(
+                                "u:lasso:${System.currentTimeMillis()}",
+                                "user",
+                                "✏️ [圈画屏幕提问 · 区域 (${(bounds.cx * 100).toInt()}%, ${(bounds.cy * 100).toInt()}%)]",
+                                "replace",
+                                true
+                            )
+                            if (count > 0) binding.rvTranscripts.scrollToPosition(count - 1)
+                            toast("已将圈选区域发给 AI，直接开口提问即可")
+                        }
+                    },
+                    onCancel = {}
+                )
+            }
+        }
+    }
+
+    /**
+     * Hands-free Mossdive voice safety & decision loop:
+     * 1. Verbal approve/deny when sensitive phone confirmation card is open
+     * 2. Verbal option pick ("选第二个" / option text) when Stage Prompt card is open
+     * 3. Urgent voice "停 / 别动 / 急停" halts active AI phone control immediately
+     */
+    private fun handleUserVoiceControlLoop(userText: String) {
+        if (phoneController.hasPendingConfirmation()) {
+            val decision = phoneController.tryResolveConfirmationByVoice(userText)
+            if (decision != null) {
+                runOnUiThread {
+                    hideConfirmCard()
+                    toast(if (decision) "🎙️ 已口头允许执行" else "🎙️ 已口头拒绝操作")
+                }
+                return
+            }
+        }
+        if (phoneController.hasPendingStagePrompt()) {
+            val picked = phoneController.tryResolveStagePromptByVoice(userText)
+            if (picked != null) {
+                runOnUiThread {
+                    stagePromptOverlay.dismiss()
+                    toast(if (picked == "__CANCEL__") "🎙️ 已口头取消卡片" else "🎙️ 已口头选择：$picked")
+                }
+                return
+            }
+        }
+        if (phoneController.isActivelyControllingPhone() && VoiceIntentParser.parseEmergencyStopIntent(userText)) {
+            runOnUiThread {
+                triggerEmergencyStop()
+                toast("🎙️ 收到口头指令，已立即急停操控")
+            }
+        }
+    }
+
     private fun triggerEmergencyStop() {
         hideConfirmCard()
+        stagePromptOverlay.dismiss()
         OmniAccessibilityService.instance?.hideStatusPill()
         OmniAccessibilityService.instance?.hideFloatingConfirm()
+        OmniAccessibilityService.instance?.hideFloatingStagePrompt()
+        OmniAccessibilityService.instance?.clearScreenAnnotations()
         phoneController.emergencyStop()
         audioEngine.stopPlayback(null, null, "emergency_stop", requirePlaybackAck)
         activeAdapter?.cancelResponse()
@@ -1058,6 +1268,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(uiTick)
+        stageBoardDialog.destroy()
+        stagePromptOverlay.dismiss()
         hangUp()
         super.onDestroy()
     }

@@ -23,11 +23,23 @@ public struct PhoneActionLog: Identifiable {
 @MainActor
 public final class IosPhoneController: ObservableObject {
     @Published public var pendingConfirm: PhoneConfirmRequest?
+    @Published public var pendingStagePrompt: StagePromptRequest?
     @Published public var recentLogs: [PhoneActionLog] = []
+
+    public var onStageBoardShow: ((String, String, String) -> Void)?
+    public var onStageBoardUpdate: ((String?, String, Bool) -> Void)?
+    public var onStageBoardClose: (() -> Void)?
 
     private let configStore: AppConfigStore
     private var continuation: CheckedContinuation<Bool, Never>?
-    private let lowRiskTools: Set<String> = ["phone_status", "phone_copy_text"]
+    private var promptContinuation: CheckedContinuation<String?, Never>?
+    private let lowRiskTools: Set<String> = [
+        "phone_status", "phone_copy_text",
+        "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"
+    ]
+    private let stageTools: Set<String> = [
+        "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"
+    ]
 
     public init(configStore: AppConfigStore) {
         self.configStore = configStore
@@ -40,9 +52,30 @@ public final class IosPhoneController: ObservableObject {
         continuation = nil
     }
 
+    public func resolveStagePrompt(choice: String?) {
+        pendingStagePrompt = nil
+        promptContinuation?.resume(returning: choice)
+        promptContinuation = nil
+    }
+
+    public func tryResolveConfirmationByVoice(_ transcript: String) -> Bool? {
+        guard pendingConfirm != nil, let decision = VoiceIntentParser.parseConfirmIntent(transcript) else { return nil }
+        resolveConfirmation(approved: decision)
+        return decision
+    }
+
+    public func tryResolveStagePromptByVoice(_ transcript: String) -> String? {
+        guard let req = pendingStagePrompt, req.allowVoice,
+              let matched = VoiceIntentParser.matchPromptOption(transcript, options: req.options) else { return nil }
+        let choice = (matched == "__CANCEL__") ? nil : matched
+        resolveStagePrompt(choice: choice)
+        return matched
+    }
+
     public func emergencyStop() {
         configStore.phoneControlEnabled = false
         resolveConfirmation(approved: false)
+        resolveStagePrompt(choice: nil)
         appendLog(tool: "emergency_stop", summary: "已急停：暂停所有 AI 操控", status: "blocked")
     }
 
@@ -64,12 +97,20 @@ public final class IosPhoneController: ObservableObject {
         case "phone_open_url": return "打开链接：\((args["url"] as? String) ?? "")"
         case "phone_run_shortcut": return "运行快捷指令：「\((args["shortcut_name"] as? String) ?? "")」"
         case "phone_copy_text": return "复制到剪贴板：「\(String(((args["text"] as? String) ?? "").prefix(24)))」"
+        case "stage_show_board": return "展开 AI 白板：「\(String(((args["title"] as? String) ?? "交互白板").prefix(22)))」"
+        case "stage_update_board": return "更新 AI 白板内容"
+        case "stage_close_board": return "关闭 AI 白板"
+        case "stage_prompt_user": return "发起交互选择：「\(String(((args["title"] as? String) ?? "请选择").prefix(22)))」"
         default: return "手机操作：\(tool)"
         }
     }
 
     public func executeTool(name: String, args: [String: Any], audioRouteLabel: String) async -> [String: Any] {
         let summary = summarize(name, args)
+
+        if stageTools.contains(name) {
+            return await executeStageTool(name: name, args: args, summary: summary)
+        }
 
         if !configStore.phoneControlEnabled && name != "phone_status" {
             appendLog(tool: name, summary: summary, status: "blocked")
@@ -155,6 +196,54 @@ public final class IosPhoneController: ObservableObject {
         default:
             appendLog(tool: name, summary: summary, status: "unsupported")
             return ["ok": false, "message": "iOS 沙箱不支持该底层操作，请改用 phone_run_shortcut 或 phone_open_app。"]
+        }
+    }
+
+    private func executeStageTool(name: String, args: [String: Any], summary: String) async -> [String: Any] {
+        switch name {
+        case "stage_show_board":
+            let title = ((args["title"] as? String) ?? "AI 实时交互白板").trimmingCharacters(in: .whitespacesAndNewlines)
+            let md = (args["markdown"] as? String) ?? (args["content"] as? String) ?? ""
+            let mode = (args["mode"] as? String) ?? "rich"
+            onStageBoardShow?(title.isEmpty ? "AI 实时交互白板" : title, md, mode)
+            appendLog(tool: name, summary: summary, status: "done")
+            return ["ok": true, "title": title, "message": "交互白板已展示给用户（支持 Markdown/LaTeX公式/Mermaid流程图），请结合白板语音讲解。"]
+
+        case "stage_update_board":
+            let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let md = (args["markdown"] as? String) ?? (args["content"] as? String) ?? ""
+            let append = (args["append"] as? Bool) ?? false
+            onStageBoardUpdate?(title?.isEmpty == false ? title : nil, md, append)
+            appendLog(tool: name, summary: summary, status: "done")
+            return ["ok": true, "append": append, "message": "白板内容已实时更新。"]
+
+        case "stage_close_board":
+            onStageBoardClose?()
+            appendLog(tool: name, summary: summary, status: "done")
+            return ["ok": true, "message": "已关闭交互白板。"]
+
+        case "stage_prompt_user":
+            let title = ((args["title"] as? String) ?? "请做出选择").trimmingCharacters(in: .whitespacesAndNewlines)
+            let msg = ((args["message"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var opts = ((args["options"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if opts.isEmpty { opts = ["确认继续", "取消"] }
+            let allowVoice = (args["allow_voice"] as? Bool) ?? true
+            let req = StagePromptRequest(title: title.isEmpty ? "请做出选择" : title, message: msg, options: Array(opts.prefix(6)), allowVoice: allowVoice)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            let choice = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+                self.pendingStagePrompt = req
+                self.promptContinuation = cont
+            }
+            if let picked = choice {
+                appendLog(tool: name, summary: "\(summary) -> \(picked)", status: "done")
+                return ["ok": true, "selected": picked, "message": "用户选择了：「\(picked)」，请继续。"]
+            } else {
+                appendLog(tool: name, summary: summary, status: "denied")
+                return ["ok": false, "dismissed": true, "message": "用户关闭了决策卡片，未选择任何选项。"]
+            }
+
+        default:
+            return ["ok": false, "message": "未知 Stage 工具"]
         }
     }
 }

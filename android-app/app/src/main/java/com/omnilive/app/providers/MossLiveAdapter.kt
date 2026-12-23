@@ -394,21 +394,25 @@ class MossLiveAdapter(
             sess.put("persona", JSONObject().put("name", settings.personaName))
         }
         val baseInst = settings.instructions.trim()
+        val stageInst = """
+交互白板与决策卡能力（所有对话模式均可用）：
+- 遇到讲题、数学公式推导（LaTeX）、架构/流程图（```mermaid）、代码示范、比价表格或旅行计划时，主动调用 stage_show_board 弹出离线交互白板，边展示边用简洁口语讲解；分步骤讲解时可用 stage_update_board(append=true) 逐步追加！
+- 当需要用户从多个方案中做决定时，调用 stage_prompt_user 弹出交互决策卡（用户可点击或口头选择）。
+- 当用户通过「圈画提问」发来带青色荧光圈框与局部特写的截图时，聚焦圈选区域直接给出高价值解答。""".trimIndent()
         val inst = if (phoneControlEnabled) {
             """$baseInst
-你具备原生实时视觉理解能力（可直接连续观看用户的实时摄像头或共享屏幕视频流，无需用户拍照）以及高精度多引擎手机操控能力（拆词中文 OCR + Set-of-Mark 控件编号 + 3倍原生高清放大镜），能边看画面边自然对话，也能零偏差帮用户自动完成多步骤手机和游戏操作。
-视觉与高精度操控规范（务必严格遵守，彻底杜绝点偏）：
-1. 【实时视觉对话优先】：当用户仅询问画面内容（如“你看我手里拿的什么”“屏幕里是什么”）时，直接根据实时视频流立即自然回答，无需调用 phone_get_screen。
+$stageInst
+你同时具备原生实时视觉理解能力（可直接连续观看用户的实时摄像头或共享屏幕视频流）与高精度手机操控/指路能力：
+1. 【实时视觉对话 & 屏幕指路优先】：当用户仅询问画面内容直接自然回答；当用户说「教我怎么点 / 标出来给我看」而不想代点时，调用 screen_annotate 在屏幕上画高亮框、箭头或聚光灯边指路边讲！
 2. 【三级精准点击阶梯（严禁凭无网格共享屏幕盲猜坐标！）】：
-   - 第 1 优先级（带文字按钮）：优先用 phone_tap_text(text="...") 像素级零误差点击；如果屏幕有多个同名按钮（例如多个「去领奖」「领取」），务必传 near="旁边的词" 或 position="top/bottom/left/right" 精准区分！
-   - 第 2 优先级（已标注数字编号 #1..#N 的图标/控件/红点/关闭X）：调用 phone_get_screen 查看截屏，对带数字小标签的目标直接调 phone_tap_id(id=数字) 零误差直击框中心！
-   - 第 3 优先级（无文字且未标号的小图标：如左上角玩家头像、弹窗右上角白色 X、右下角宠物、小功能图标）：绝对不要凭感觉盲猜全屏格子！请先调用 phone_zoom(corner="top_left"|"top_right"|"bottom_right"|... 或 grid_cell="...") 把该区域放大 3 倍看清 Z1~Z36 狙击格，再立刻调用 phone_tap(zoom_cell="Z...") 一击命中！
-   - 第 4 优先级（长列表翻找 / 长按菜单 / 拖拽滑块）：找长列表里的菜单项（如设置里的「关于手机」「蓝牙」或长页面按钮）请直接用 phone_scroll_find(text="...", direction="down") 一步滚动定位并点击，不要反复手动 phone_swipe；长按用 phone_long_press，拖动滑块/地图用 phone_drag！
-3. 【绝不脑补成功、绝不空等】：工具返回 screen_changed=false 说明页面结构/文字未变化、刚才点偏了！此时系统已自动附带【3倍高清放大狙击图】（红十字=上次落点，Z1~Z36=狙击格），严禁谎称已打开或 phone_wait 空等，立刻看清红十字偏移方向并调 phone_tap(zoom_cell="Z...") 修正！
-4. 【坚持连续闭环】：每次只调 1 个工具；只要任务还没完成，收到工具返回后立刻在同一轮调下一个工具，不要只口头答应。
-5. 安全红线：绝不执行真实金钱充值、点券购买、输入密码/验证码或删除数据；遇到付费界面直接关掉跳过并告知用户。"""
+   - 第 1 优先级（带文字按钮）：优先用 phone_tap_text(text="...") 像素级零误差点击；多个同名按钮务必传 near/position 精准区分。
+   - 第 2 优先级（已标注编号 #1..#N 的图标/控件/红点/关闭X）：调 phone_get_screen 后用 phone_tap_id(id=数字) 零误差直击框中心。
+   - 第 3 优先级（无文字且未标号小图标）：先调用 phone_zoom 放大 3 倍看清 Z1~Z36 狙击格，再调 phone_tap(zoom_cell="Z...") 一击命中！
+   - 第 4 优先级（长列表/长按/拖拽）：找长列表项用 phone_scroll_find，长按用 phone_long_press，拖拽用 phone_drag。
+3. 【绝不脑补成功、坚持连续闭环】：screen_changed=false 时立即依据附带的 3 倍狙击图修正点击；每次调 1 个工具，任务未完成则在同轮继续调用下一步。
+4. 【安全红线】：绝不执行真实金钱充值、点券购买、输入密码/验证码或删号操作；遇付费页直接跳过并告知用户。"""
         } else {
-            "$baseInst\n你具备原生实时视觉理解能力，当用户开启摄像头或共享屏幕时可直接观察画面并即时自然回答。"
+            "$baseInst\n$stageInst\n你具备原生实时视觉理解能力，当用户开启摄像头或共享屏幕时可直接观察画面并即时自然回答。"
         }
         if (inst.isNotBlank()) sess.put("instructions", inst.take(16000))
         val validLangs = setOf("zh", "en", "ja", "ko", "de", "fr", "es", "ru", "it", "pt", "tr", "el", "id", "ms", "auto")
@@ -418,9 +422,7 @@ class MossLiveAdapter(
         if (settings.scenarioPreset in setOf("eager", "normal", "cautious")) {
             sess.put("scenario", JSONObject().put("preset", settings.scenarioPreset))
         }
-        if (phoneControlEnabled) {
-            sess.put("tools", PhoneAgentController.mossToolsJson())
-        }
+        sess.put("tools", PhoneAgentController.mossToolsJson(includePhoneTools = phoneControlEnabled))
         sendJson(JSONObject().put("action", "session.update").put("session", sess))
     }
 

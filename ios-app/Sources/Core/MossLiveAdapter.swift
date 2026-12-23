@@ -332,11 +332,11 @@ public final class MossLiveAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
             sess["persona"] = ["name": settings.personaName]
         }
         var inst = settings.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        inst += "\n你具备原生实时视觉理解能力，当用户开启摄像头或 ReplayKit 屏幕共享时，可直接连续观看实时视频流并即时回答画面中的问题，无需让用户拍照。"
+        inst += "\n你具备原生实时视觉理解能力（实时摄像头 H.264 / ReplayKit 全屏共享 / 圈画提问截图）以及离线交互白板与决策卡能力：遇到讲题、数学公式推导（LaTeX）、流程图（```mermaid）、写代码或做表格总结时，主动调用 stage_show_board 弹出白板边展边讲；需要多选拍板时调用 stage_prompt_user 弹出交互决策卡。"
         if phoneControlEnabled {
-            inst += "\n同时你可以调用工具在 iPhone 上打开应用、打开链接、复制文本或运行 Apple 快捷指令；触发敏感操作时先简短提示用户在屏幕上点允许。"
-            sess["tools"] = IosPhoneToolCatalog.mossToolsJson()
+            inst += "\n同时你可以调用工具在 iPhone 上打开应用、打开链接、复制文本或运行 Apple 快捷指令；触发敏感操作时先简短提示用户在屏幕上点允许或口头说允许。"
         }
+        sess["tools"] = IosPhoneToolCatalog.mossToolsJson(includePhoneTools: phoneControlEnabled)
         if !inst.isEmpty { sess["instructions"] = String(inst.prefix(16000)) }
         let validLangs = Set(["zh","en","ja","ko","de","fr","es","ru","it","pt","tr","el","id","ms","auto"])
         if validLangs.contains(settings.replyLanguage) {

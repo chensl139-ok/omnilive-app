@@ -703,29 +703,39 @@ object OmniSheets {
         activity: AppCompatActivity,
         configStore: AppConfigStore,
         phoneController: PhoneAgentController,
-        onStateChanged: () -> Unit
+        onStateChanged: () -> Unit,
+        onOpenSetupWizard: (() -> Unit)? = null
     ) {
         val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val (scroll, box) = makeSheetContainer(activity)
         val a11yOk = OmniAccessibilityService.isConnected()
 
         box.addView(TextView(activity).apply {
-            text = "手机操控 & 安全护栏中心 (v2.0)"
+            text = "手机操控 & 安全护栏中心 (v3.0)"
             textSize = 17.5f
             setTextColor(Color.WHITE)
         })
         box.addView(TextView(activity).apply {
-            text = "无障碍操控服务：${if (a11yOk) "✓ 已连接（支持 OCR / 编号 / 3倍狙击 / 滚动查找 / 长按拖拽）" else "✕ 未开启（点击下方前往系统设置开启「OmniLive AI 手机操控服务」）"}"
+            text = "无障碍操控服务：${if (a11yOk) "✓ 已连接（支持灵动胶囊 / 圈画提问 / AI 屏幕指路 / 3倍狙击 / 滚动查找）" else "✕ 未开启（点击下方前往系统设置开启「OmniLive AI 手机操控服务」）"}"
             textSize = 12.5f
             setTextColor(if (a11yOk) Color.parseColor("#6EE7B7") else Color.parseColor("#FDE68A"))
             setPadding(0, 12, 0, 8)
         })
         box.addView(TextView(activity).apply {
-            text = "🛡️ 支付/充值/密码硬护栏已常驻：即便开启「全自动免确认」，遇到支付、点券充值或删号按钮仍会强制弹窗由你确认。"
+            text = "🛡️ 支付/充值/密码硬护栏 + PasteGuard 剪贴板保护 + 喊「停」急停均已常驻生效。"
             textSize = 11.5f
             setTextColor(Color.parseColor("#93C5FD"))
             setPadding(0, 0, 0, 14)
         })
+
+        if (onOpenSetupWizard != null) {
+            box.addView(styledBtn(activity, "✨ 打开 4 项环境就绪向导", "#0C4A6E", "#7DD3FC", 4).apply {
+                setOnClickListener {
+                    dialog.dismiss()
+                    onOpenSetupWizard()
+                }
+            })
+        }
 
         box.addView(styledBtn(
             activity,

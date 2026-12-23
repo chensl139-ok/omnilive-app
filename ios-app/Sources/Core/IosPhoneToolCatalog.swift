@@ -121,11 +121,69 @@ public enum IosPhoneToolCatalog {
             ],
             mossExecMode: "sync",
             readOnly: false
+        ),
+        // === OmniLive v3.0.0 Mossdive Interactive Stage Tools ===
+        ToolDef(
+            name: "stage_show_board",
+            description: "【离线富媒体交互白板】当需要讲题、推导数学公式（LaTeX $...$ / $$...$$）、画流程图/架构图（```mermaid 代码块）、写代码或做表格总结时，主动调用此工具弹出交互白板，边展示边用语音讲解。",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "title": ["type": "string", "description": "白板顶部标题"],
+                    "markdown": ["type": "string", "description": "支持 Markdown、表格、代码块、LaTeX 公式与 ```mermaid 流程图"],
+                    "mode": ["type": "string", "description": "可选：rich / math / diagram / code"]
+                ],
+                "required": ["title", "markdown"]
+            ],
+            mossExecMode: "sync",
+            readOnly: true
+        ),
+        ToolDef(
+            name: "stage_update_board",
+            description: "实时更新或追加当前已打开的 AI 交互白板内容。",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "title": ["type": "string", "description": "可选新标题"],
+                    "markdown": ["type": "string", "description": "新的 Markdown / LaTeX / Mermaid 内容"],
+                    "append": ["type": "boolean", "description": "true 追加，false 整体替换"]
+                ],
+                "required": ["markdown"]
+            ],
+            mossExecMode: "sync",
+            readOnly: true
+        ),
+        ToolDef(
+            name: "stage_close_board",
+            description: "关闭当前 AI 交互白板。",
+            parameters: ["type": "object", "properties": [:]],
+            mossExecMode: "sync",
+            readOnly: true
+        ),
+        ToolDef(
+            name: "stage_prompt_user",
+            description: "【交互式决策卡片】当有多个明确方案需要用户决定时，弹出精美选项卡片让用户点选或直接口头选择。",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "title": ["type": "string", "description": "卡片主标题"],
+                    "message": ["type": "string", "description": "可选补充说明"],
+                    "options": ["type": "array", "items": ["type": "string"], "description": "2~6 个清晰选项"],
+                    "allow_voice": ["type": "boolean", "description": "是否允许口头说出选项（默认 true）"]
+                ],
+                "required": ["title", "options"]
+            ],
+            mossExecMode: "async_query",
+            readOnly: true
         )
     ]
 
-    public static func mossToolsJson() -> [[String: Any]] {
-        canonicalTools.map { t in
+    private static func filteredTools(includePhoneTools: Bool) -> [ToolDef] {
+        includePhoneTools ? canonicalTools : canonicalTools.filter { $0.name.hasPrefix("stage_") }
+    }
+
+    public static func mossToolsJson(includePhoneTools: Bool = true) -> [[String: Any]] {
+        filteredTools(includePhoneTools: includePhoneTools).map { t in
             [
                 "type": "function",
                 "name": t.name,
@@ -137,8 +195,8 @@ public enum IosPhoneToolCatalog {
         }
     }
 
-    public static func openAiToolsJson() -> [[String: Any]] {
-        canonicalTools.map { t in
+    public static func openAiToolsJson(includePhoneTools: Bool = true) -> [[String: Any]] {
+        filteredTools(includePhoneTools: includePhoneTools).map { t in
             [
                 "type": "function",
                 "name": t.name,
@@ -148,8 +206,8 @@ public enum IosPhoneToolCatalog {
         }
     }
 
-    public static func geminiToolsJson() -> [[String: Any]] {
-        let decls: [[String: Any]] = canonicalTools.map { t in
+    public static func geminiToolsJson(includePhoneTools: Bool = true) -> [[String: Any]] {
+        let decls: [[String: Any]] = filteredTools(includePhoneTools: includePhoneTools).map { t in
             [
                 "name": t.name,
                 "description": t.description,

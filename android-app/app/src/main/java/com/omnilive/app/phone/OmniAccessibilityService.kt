@@ -34,6 +34,13 @@ import android.widget.TextView
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.omnilive.app.stage.FloatingHudController
+import com.omnilive.app.stage.LassoBounds
+import com.omnilive.app.stage.ScreenAnnotation
+import com.omnilive.app.stage.ScreenAnnotationOverlay
+import com.omnilive.app.stage.ScreenLassoOverlay
+import com.omnilive.app.stage.StagePromptOverlay
+import com.omnilive.app.stage.StagePromptRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
@@ -175,15 +182,15 @@ class OmniAccessibilityService : AccessibilityService() {
     private val ocrRecognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
-    private var statusPillView: View? = null
-    private var statusDotView: View? = null
-    private var statusTextView: TextView? = null
-    private var statusMicBtn: TextView? = null
+    private val hudController by lazy { FloatingHudController(this) }
+    private val annotationOverlay by lazy { ScreenAnnotationOverlay(this) }
+    private val lassoOverlay by lazy { ScreenLassoOverlay(this) }
+    private val stagePromptOverlay by lazy { StagePromptOverlay() }
     private var confirmOverlayView: View? = null
-    private var tapIndicatorView: View? = null
     private var currentStopCallback: (() -> Unit)? = null
     private var currentMicCallback: (() -> Boolean)? = null
     private var currentInterruptCallback: (() -> Unit)? = null
+    private var currentLassoCallback: (() -> Unit)? = null
     @Volatile private var lastScreenshotElapsedMs: Long = 0L
 
     override fun onServiceConnected() {
@@ -201,7 +208,9 @@ class OmniAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         hideStatusPill()
         hideFloatingConfirm()
-        removeTapIndicator()
+        annotationOverlay.destroy()
+        lassoOverlay.dismiss()
+        stagePromptOverlay.dismiss()
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -227,7 +236,7 @@ class OmniAccessibilityService : AccessibilityService() {
         val x = (rx.coerceIn(0.005f, 0.995f) * w)
         val y = (ry.coerceIn(0.005f, 0.995f) * h)
         Log.i(TAG, "tapNormalized rx=$rx ry=$ry -> px=($x, $y) on ${w}x${h}")
-        showTapIndicator(x, y)
+        annotationOverlay.showTapPulse(x, y, isLongPress = false)
         return dispatchTap(x, y, 75L)
     }
 
@@ -237,7 +246,7 @@ class OmniAccessibilityService : AccessibilityService() {
         val y = (ry.coerceIn(0.005f, 0.995f) * h)
         val dur = durationMs.coerceIn(400L, 2500L)
         Log.i(TAG, "longPressNormalized rx=$rx ry=$ry dur=${dur}ms -> px=($x, $y) on ${w}x${h}")
-        showTapIndicator(x, y)
+        annotationOverlay.showTapPulse(x, y, isLongPress = true)
         return dispatchTap(x, y, dur)
     }
 
@@ -255,7 +264,7 @@ class OmniAccessibilityService : AccessibilityService() {
         val y2 = toRy.coerceIn(0.01f, 0.99f) * h
         val dur = durationMs.coerceIn(180L, 1800L)
         Log.i(TAG, "dragNormalized ($fromRx,$fromRy)->($toRx,$toRy) dur=${dur}ms on ${w}x${h}")
-        showTapIndicator(x1, y1)
+        annotationOverlay.showDragTrail(x1, y1, x2, y2, dur)
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
@@ -302,6 +311,7 @@ class OmniAccessibilityService : AccessibilityService() {
                 "right" -> listOf(cx - dx, cy, cx + dx, cy)
                 else -> listOf(cx, cy + dy, cx, cy - dy)
             }
+            annotationOverlay.showDragTrail(x1, y1, x2, y2, 280L)
             val path = Path().apply {
                 moveTo(x1, y1)
                 lineTo(x2, y2)
@@ -339,7 +349,14 @@ class OmniAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return true
+        }
+        // Fallback for custom WebView/chat inputs: paste via PasteGuard so user's clipboard is preserved!
+        return PasteGuard.runWithTemporaryClipboard(this, text) {
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -470,10 +487,12 @@ class OmniAccessibilityService : AccessibilityService() {
      */
     private suspend fun takeRawNativeBitmap(): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        val hadVisiblePill = statusPillView?.visibility == View.VISIBLE
-        if (hadVisiblePill) {
-            setStatusPillVisibility(View.INVISIBLE)
-            delay(75)
+        val hadVisiblePill = hudController.isShowing
+        val hadAnnotations = annotationOverlay.hasAnnotations()
+        if (hadVisiblePill || hadAnnotations) {
+            if (hadVisiblePill) hudController.setTemporarilyHidden(true)
+            if (hadAnnotations) annotationOverlay.setTemporarilyHidden(true)
+            delay(85)
         }
         try {
             repeat(2) { attempt ->
@@ -505,7 +524,6 @@ class OmniAccessibilityService : AccessibilityService() {
                 }
                 if (bmp != null) return bmp
                 if (errCode == 3 && attempt == 0) {
-                    // ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> wait and retry once
                     delay(1100L)
                 } else {
                     return null
@@ -513,11 +531,12 @@ class OmniAccessibilityService : AccessibilityService() {
             }
             return null
         } finally {
-            if (hadVisiblePill) {
-                setStatusPillVisibility(View.VISIBLE)
-            }
+            if (hadVisiblePill) hudController.setTemporarilyHidden(false)
+            if (hadAnnotations) annotationOverlay.setTemporarilyHidden(false)
         }
     }
+
+    suspend fun captureCleanBitmap(): Bitmap? = takeRawNativeBitmap()
 
     /**
      * Captures a fresh full-screen screenshot, runs element-split Chinese OCR + Set-of-Mark (#1..#N),
@@ -1327,169 +1346,92 @@ class OmniAccessibilityService : AccessibilityService() {
         statusDotColor: Int = Color.parseColor("#10B981"),
         onToggleMic: (() -> Boolean)? = null,
         onInterrupt: (() -> Unit)? = null,
+        onStartLasso: (() -> Unit)? = null,
         onEmergencyStop: () -> Unit
     ) {
         currentStopCallback = onEmergencyStop
         if (onToggleMic != null) currentMicCallback = onToggleMic
         if (onInterrupt != null) currentInterruptCallback = onInterrupt
-        mainHandler.post {
-            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            if (statusPillView != null) {
-                statusTextView?.text = message
-                statusDotView?.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(statusDotColor)
-                }
-                statusMicBtn?.text = if (micMuted) "已静音" else "静音"
-                statusMicBtn?.setTextColor(if (micMuted) Color.parseColor("#FDA4AF") else Color.parseColor("#E2E8F0"))
-                statusPillView?.visibility = View.VISIBLE
-                return@post
-            }
-            runCatching {
-                val container = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(18, 10, 12, 10)
-                    background = GradientDrawable().apply {
-                        setColor(Color.argb(235, 11, 17, 32))
-                        cornerRadius = 999f
-                        setStroke(2, Color.argb(195, 56, 189, 248))
-                    }
-                }
-                val dot = View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(16, 16).apply { marginEnd = 10 }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(statusDotColor)
-                    }
-                }
-                val tv = TextView(this).apply {
-                    text = message
-                    textSize = 11.5f
-                    setTextColor(Color.WHITE)
-                    maxWidth = 360
-                    maxLines = 1
-                }
-                fun mkPillBtn(label: String, bgHex: String, fgHex: String, marginStartPx: Int = 8, onClick: () -> Unit): TextView {
-                    return TextView(this).apply {
-                        text = label
-                        textSize = 10.5f
-                        setTextColor(Color.parseColor(fgHex))
-                        setPadding(12, 5, 12, 5)
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor(bgHex))
-                            cornerRadius = 999f
-                        }
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { marginStart = marginStartPx }
-                        setOnClickListener { onClick() }
-                    }
-                }
-                val btnMic = mkPillBtn(if (micMuted) "已静音" else "静音", "#1E293B", if (micMuted) "#FDA4AF" else "#E2E8F0", 10) {
-                    val nowMuted = currentMicCallback?.invoke() ?: false
-                    statusMicBtn?.text = if (nowMuted) "已静音" else "静音"
-                    statusMicBtn?.setTextColor(if (nowMuted) Color.parseColor("#FDA4AF") else Color.parseColor("#E2E8F0"))
-                }
-                val btnInterrupt = mkPillBtn("打断", "#312E81", "#C7D2FE", 6) {
+        if (onStartLasso != null) currentLassoCallback = onStartLasso
+        hudController.show(
+            message = message,
+            micMuted = micMuted,
+            statusDotColor = statusDotColor,
+            hasAnnotations = annotationOverlay.hasAnnotations(),
+            callbacks = object : FloatingHudController.Callbacks {
+                override fun onToggleMic(): Boolean = currentMicCallback?.invoke() ?: false
+                override fun onInterrupt() {
                     currentInterruptCallback?.invoke()
-                    statusTextView?.text = "已打断 · 继续聆听"
+                    hudController.updateState(message = "已打断 · 继续聆听")
                 }
-                val btnReturn = mkPillBtn("回App", "#1E293B", "#BAE6FD", 6) {
-                    runCatching {
-                        val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        }
-                        if (launch != null) startActivity(launch)
-                    }
+                override fun onStartLasso() {
+                    currentLassoCallback?.invoke()
                 }
-                val btnStop = mkPillBtn("急停", "#E11D48", "#FFFFFF", 6) {
+                override fun onClearAnnotations() {
+                    clearScreenAnnotations()
+                }
+                override fun onEmergencyStop() {
                     currentStopCallback?.invoke()
-                    hideStatusPill()
+                    clearScreenAnnotations()
                 }
-                container.addView(dot)
-                container.addView(tv)
-                container.addView(btnMic)
-                container.addView(btnInterrupt)
-                container.addView(btnReturn)
-                container.addView(btnStop)
-
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    x = 0
-                    y = 72
-                }
-                var downX = 0f
-                var downY = 0f
-                var initX = 0
-                var initY = 0
-                tv.setOnTouchListener { _, ev ->
-                    when (ev.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            downX = ev.rawX
-                            downY = ev.rawY
-                            initX = params.x
-                            initY = params.y
-                            true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            params.x = initX + (ev.rawX - downX).toInt()
-                            params.y = (initY + (ev.rawY - downY).toInt()).coerceAtLeast(24)
-                            runCatching { wm.updateViewLayout(container, params) }
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                wm.addView(container, params)
-                statusPillView = container
-                statusDotView = dot
-                statusTextView = tv
-                statusMicBtn = btnMic
-            }.onFailure { Log.w(TAG, "showStatusPill error: ${it.message}") }
-        }
+            }
+        )
     }
 
     fun updateStatusPillState(message: String? = null, micMuted: Boolean? = null, statusDotColor: Int? = null) {
-        mainHandler.post {
-            if (statusPillView == null) return@post
-            if (message != null) statusTextView?.text = message
-            if (micMuted != null) {
-                statusMicBtn?.text = if (micMuted) "已静音" else "静音"
-                statusMicBtn?.setTextColor(if (micMuted) Color.parseColor("#FDA4AF") else Color.parseColor("#E2E8F0"))
-            }
-            if (statusDotColor != null) {
-                statusDotView?.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(statusDotColor)
-                }
-            }
-        }
+        hudController.updateState(
+            message = message,
+            micMuted = micMuted,
+            statusDotColor = statusDotColor,
+            hasAnnotations = annotationOverlay.hasAnnotations()
+        )
     }
 
-    private fun setStatusPillVisibility(vis: Int) {
-        mainHandler.post { statusPillView?.visibility = vis }
+    fun updateHudAudioLevels(inputLevel: Float, outputLevel: Float) {
+        hudController.updateAudioLevels(inputLevel, outputLevel)
     }
 
     fun hideStatusPill() {
-        mainHandler.post {
-            val view = statusPillView ?: return@post
-            statusPillView = null
-            statusDotView = null
-            statusTextView = null
-            statusMicBtn = null
-            runCatching {
-                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                wm.removeViewImmediate(view)
-            }
+        hudController.hide()
+    }
+
+    fun showScreenAnnotations(annotations: List<ScreenAnnotation>, clearPrevious: Boolean = true, autoFadeSec: Int = 18) {
+        annotationOverlay.setAnnotations(annotations, clearPrevious, autoFadeSec) { count ->
+            hudController.updateState(hasAnnotations = count > 0)
         }
+    }
+
+    fun clearScreenAnnotations() {
+        annotationOverlay.clearAnnotations {
+            hudController.updateState(hasAnnotations = false)
+        }
+    }
+
+    fun startScreenLasso(
+        baseScreenshot: Bitmap,
+        onComplete: (annotatedDataUrl: String, bounds: LassoBounds) -> Unit,
+        onCancel: () -> Unit
+    ) {
+        hudController.setTemporarilyHidden(true)
+        lassoOverlay.show(
+            baseScreenshot = baseScreenshot,
+            onComplete = { url, bounds ->
+                hudController.setTemporarilyHidden(false)
+                onComplete(url, bounds)
+            },
+            onCancel = {
+                hudController.setTemporarilyHidden(false)
+                onCancel()
+            }
+        )
+    }
+
+    fun showFloatingStagePrompt(req: StagePromptRequest, onSelected: (String?) -> Unit) {
+        stagePromptOverlay.showFloating(this, req, onSelected)
+    }
+
+    fun hideFloatingStagePrompt() {
+        stagePromptOverlay.dismiss()
     }
 
     fun showFloatingConfirm(
@@ -1569,53 +1511,6 @@ class OmniAccessibilityService : AccessibilityService() {
     private fun hideFloatingConfirmInternal() {
         val v = confirmOverlayView ?: return
         confirmOverlayView = null
-        runCatching {
-            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            wm.removeViewImmediate(v)
-        }
-    }
-
-    private fun showTapIndicator(x: Float, y: Float) {
-        mainHandler.post {
-            removeTapIndicatorInternal()
-            runCatching {
-                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                val size = 84
-                val dot = View(this).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.argb(95, 56, 189, 248))
-                        setStroke(5, Color.rgb(56, 189, 248))
-                    }
-                }
-                val params = WindowManager.LayoutParams(
-                    size,
-                    size,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    this.x = (x - size / 2f).toInt()
-                    this.y = (y - size / 2f).toInt()
-                }
-                wm.addView(dot, params)
-                tapIndicatorView = dot
-                mainHandler.postDelayed({ removeTapIndicatorInternal() }, 650L)
-            }
-        }
-    }
-
-    private fun removeTapIndicator() {
-        mainHandler.post { removeTapIndicatorInternal() }
-    }
-
-    private fun removeTapIndicatorInternal() {
-        val v = tapIndicatorView ?: return
-        tapIndicatorView = null
         runCatching {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
             wm.removeViewImmediate(v)

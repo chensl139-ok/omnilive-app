@@ -11,7 +11,7 @@ data class QuickPreset(
     val emoji: String,
     val title: String,
     val subtitle: String,
-    val actionType: String, // "camera" | "screen" | "prompt" | "phone_sheet"
+    val actionType: String, // "camera" | "screen" | "lasso" | "prompt" | "phone_sheet"
     val promptText: String = "",
     val builtIn: Boolean = false
 ) {
@@ -108,6 +108,23 @@ class QuickPresetStore(private val storageFile: File) {
                 builtIn = true
             ),
             QuickPreset(
+                id = "preset_board_demo",
+                emoji = "🧮",
+                title = "AI 白板讲题演示",
+                subtitle = "公式推导 + Mermaid 流程图边画边讲",
+                actionType = "prompt",
+                promptText = "请调用 stage_show_board 打开交互白板，用清晰的 LaTeX 公式简短讲一下欧拉公式和傅里叶变换的核心思想，并附上一张 Mermaid 流程图，同时用自然口语给我讲一遍。",
+                builtIn = true
+            ),
+            QuickPreset(
+                id = "preset_lasso",
+                emoji = "✏️",
+                title = "圈画屏幕提问",
+                subtitle = "在任意界面手绘圈出重点，开口即答",
+                actionType = "lasso",
+                builtIn = true
+            ),
+            QuickPreset(
                 id = "preset_hok",
                 emoji = "🎮",
                 title = "游戏托管领礼包",
@@ -117,29 +134,12 @@ class QuickPresetStore(private val storageFile: File) {
                 builtIn = true
             ),
             QuickPreset(
-                id = "preset_english",
-                emoji = "🗣️",
-                title = "英文口语陪练",
-                subtitle = "自然对话纠错，可随时打断",
-                actionType = "prompt",
-                promptText = "现在请你作为我的母语级英语口语私教，用简短自然的英文和我聊天，并在我表达不地道时用中文一句话温和纠正。",
-                builtIn = true
-            ),
-            QuickPreset(
                 id = "preset_settings_demo",
                 emoji = "🔍",
                 title = "自动查系统信息",
                 subtitle = "滚动查找设置项，一触直达",
                 actionType = "prompt",
                 promptText = "帮我打开手机设置，自动往下滚动找到「关于手机」或「我的设备」并点进去，念一下手机型号和系统版本。",
-                builtIn = true
-            ),
-            QuickPreset(
-                id = "preset_phone_center",
-                emoji = "🛡️",
-                title = "操控与安全中心",
-                subtitle = "无障碍状态、支付护栏与记录",
-                actionType = "phone_sheet",
                 builtIn = true
             )
         )

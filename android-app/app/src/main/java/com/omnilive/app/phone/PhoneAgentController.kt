@@ -11,6 +11,9 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.omnilive.app.model.AppConfigStore
+import com.omnilive.app.stage.ScreenAnnotation
+import com.omnilive.app.stage.StagePromptRequest
+import com.omnilive.app.stage.VoiceIntentParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +50,13 @@ interface PhoneControlUiBridge {
     fun onEmergencyStopTriggered()
     fun onToggleMicFromOverlay(): Boolean = false
     fun onInterruptFromOverlay() {}
+    fun onStartLassoFromOverlay() {}
+    fun onStageBoardShow(title: String, markdown: String, mode: String) {}
+    fun onStageBoardUpdate(title: String?, markdown: String, append: Boolean) {}
+    fun onStageBoardClose() {}
+    fun onStagePromptRequested(req: StagePromptRequest, onSelected: (String?) -> Unit) {
+        onSelected(null)
+    }
 }
 
 data class TextMatchCandidate(
@@ -70,7 +80,9 @@ class PhoneAgentController(
     private val uiBridge: PhoneControlUiBridge
 ) {
     private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val pendingStagePrompts = ConcurrentHashMap<String, Pair<StagePromptRequest, CompletableDeferred<String?>>>()
     private val execMutex = Mutex()
+    @Volatile private var activePhoneExecution = false
 
     @Volatile private var lastThumbHash: IntArray? = null
     @Volatile private var lastOcrTokens: List<OcrToken> = emptyList()
@@ -135,17 +147,68 @@ class PhoneAgentController(
         "phone_zoom",
         "phone_wait",
         "phone_swipe",
-        "phone_copy_text"
+        "phone_copy_text",
+        "stage_show_board",
+        "stage_update_board",
+        "stage_close_board",
+        "stage_prompt_user",
+        "screen_annotate",
+        "screen_clear_annotations"
     )
+
+    private val stageUiOnlyTools = setOf(
+        "stage_show_board",
+        "stage_update_board",
+        "stage_close_board",
+        "stage_prompt_user"
+    )
+
+    fun hasPendingConfirmation(): Boolean = pendingConfirmations.isNotEmpty()
+    fun hasPendingStagePrompt(): Boolean = pendingStagePrompts.isNotEmpty()
+    fun isActivelyControllingPhone(): Boolean = activePhoneExecution
 
     fun resolveConfirmation(requestId: String, approved: Boolean) {
         pendingConfirmations.remove(requestId)?.complete(approved)
+    }
+
+    /**
+     * Allows hands-free voice confirmation ("允许" / "取消") to resolve the active pending confirmation.
+     */
+    fun tryResolveConfirmationByVoice(transcript: String): Boolean? {
+        if (pendingConfirmations.isEmpty()) return null
+        val decision = VoiceIntentParser.parseConfirmIntent(transcript) ?: return null
+        val key = pendingConfirmations.keys.firstOrNull() ?: return null
+        resolveConfirmation(key, decision)
+        OmniAccessibilityService.instance?.hideFloatingConfirm()
+        return decision
+    }
+
+    fun resolveStagePrompt(promptId: String, choice: String?) {
+        pendingStagePrompts.remove(promptId)?.second?.complete(choice)
+    }
+
+    /**
+     * Allows hands-free spoken selection ("选第二个" / option keyword / "取消") on an active Stage Prompt card.
+     */
+    fun tryResolveStagePromptByVoice(transcript: String): String? {
+        val entry = pendingStagePrompts.entries.firstOrNull() ?: return null
+        val req = entry.value.first
+        if (!req.allowVoice) return null
+        val matched = VoiceIntentParser.matchPromptOption(transcript, req.options) ?: return null
+        val choice = if (matched == "__CANCEL__") null else matched
+        resolveStagePrompt(entry.key, choice)
+        OmniAccessibilityService.instance?.hideFloatingStagePrompt()
+        return matched
     }
 
     fun emergencyStop() {
         configStore.phoneControlEnabled = false
         pendingConfirmations.values.forEach { it.complete(false) }
         pendingConfirmations.clear()
+        pendingStagePrompts.values.forEach { it.second.complete(null) }
+        pendingStagePrompts.clear()
+        OmniAccessibilityService.instance?.clearScreenAnnotations()
+        OmniAccessibilityService.instance?.hideFloatingStagePrompt()
         log("emergency_stop", "已急停：暂停所有 AI 手机操控", "blocked")
     }
 
@@ -217,6 +280,12 @@ class PhoneAgentController(
         "phone_open_app" -> "打开应用：${args.optString("app_name")}"
         "phone_open_url" -> "打开链接：${args.optString("url").take(50)}"
         "phone_copy_text" -> "复制到剪贴板：「${args.optString("text").take(28)}」"
+        "stage_show_board" -> "展开 AI 白板：「${args.optString("title", "交互白板").take(24)}」"
+        "stage_update_board" -> "更新 AI 白板内容"
+        "stage_close_board" -> "关闭 AI 白板"
+        "stage_prompt_user" -> "发起交互选择：「${args.optString("title", "请选择").take(24)}」"
+        "screen_annotate" -> "屏幕上标注指引（${args.optJSONArray("annotations")?.length() ?: 0} 处）"
+        "screen_clear_annotations" -> "清除屏幕标注"
         else -> "执行手机操作：$toolName"
     }
 
@@ -250,6 +319,11 @@ class PhoneAgentController(
 
     suspend fun executeTool(toolName: String, args: JSONObject): JSONObject {
         val summary = summarize(toolName, args)
+
+        // Stage Board & Interactive Decision Prompts always work even if physical phone clicking is paused!
+        if (toolName in stageUiOnlyTools) {
+            return execStageUiTool(toolName, args, summary)
+        }
 
         if (!configStore.phoneControlEnabled && toolName != "phone_status") {
             log(toolName, summary, "blocked", "手机操控开关已关闭")
@@ -325,31 +399,125 @@ class PhoneAgentController(
                     statusDotColor = android.graphics.Color.parseColor("#F59E0B"),
                     onToggleMic = { uiBridge.onToggleMicFromOverlay() },
                     onInterrupt = { uiBridge.onInterruptFromOverlay() },
+                    onStartLasso = { uiBridge.onStartLassoFromOverlay() },
                     onEmergencyStop = { uiBridge.onEmergencyStopTriggered() }
                 )
             }
         }
 
         return execMutex.withLock {
-            when (toolName) {
-                "phone_open_app" -> execOpenApp(args.optString("app_name"), summary)
-                "phone_open_url" -> execOpenUrl(args.optString("url"), summary)
-                "phone_copy_text" -> execCopyText(args.optString("text"), summary)
-                "phone_key" -> execKey(args.optString("key"), summary)
-                "phone_tap_text" -> execTapText(args, summary)
-                "phone_tap_id" -> execTapId(args, summary)
-                "phone_zoom" -> execZoom(args, summary)
-                "phone_tap" -> execTap(args, summary)
-                "phone_swipe" -> execSwipe(args, summary)
-                "phone_scroll_find" -> execScrollFind(args, summary)
-                "phone_long_press" -> execLongPress(args, summary)
-                "phone_drag" -> execDrag(args, summary)
-                "phone_input_text" -> execInputText(args.optString("text"), summary)
-                "phone_get_screen" -> execGetScreen(summary)
-                "phone_wait" -> execWait(args, summary)
-                else -> JSONObject().put("ok", false).put("message", "不支持的工具: $toolName")
+            activePhoneExecution = true
+            try {
+                when (toolName) {
+                    "phone_open_app" -> execOpenApp(args.optString("app_name"), summary)
+                    "phone_open_url" -> execOpenUrl(args.optString("url"), summary)
+                    "phone_copy_text" -> execCopyText(args.optString("text"), summary)
+                    "phone_key" -> execKey(args.optString("key"), summary)
+                    "phone_tap_text" -> execTapText(args, summary)
+                    "phone_tap_id" -> execTapId(args, summary)
+                    "phone_zoom" -> execZoom(args, summary)
+                    "phone_tap" -> execTap(args, summary)
+                    "phone_swipe" -> execSwipe(args, summary)
+                    "phone_scroll_find" -> execScrollFind(args, summary)
+                    "phone_long_press" -> execLongPress(args, summary)
+                    "phone_drag" -> execDrag(args, summary)
+                    "phone_input_text" -> execInputText(args.optString("text"), summary)
+                    "phone_get_screen" -> execGetScreen(summary)
+                    "phone_wait" -> execWait(args, summary)
+                    "screen_annotate" -> execScreenAnnotate(args, summary)
+                    "screen_clear_annotations" -> execScreenClearAnnotations(summary)
+                    else -> JSONObject().put("ok", false).put("message", "不支持的工具: $toolName")
+                }
+            } finally {
+                activePhoneExecution = false
             }
         }
+    }
+
+    private suspend fun execStageUiTool(toolName: String, args: JSONObject, summary: String): JSONObject {
+        return when (toolName) {
+            "stage_show_board" -> {
+                val title = args.optString("title", "AI 实时交互白板").trim().ifEmpty { "AI 实时交互白板" }
+                val md = args.optString("markdown", "").ifBlank { args.optString("content", "") }
+                val mode = args.optString("mode", "rich")
+                uiBridge.onStageBoardShow(title, md, mode)
+                log(toolName, summary, "done", "len=${md.length}")
+                JSONObject().put("ok", true).put("title", title)
+                    .put("message", "交互白板已展示给用户（支持 Markdown/LaTeX公式/Mermaid流程图），你现在可以结合白板内容自然语音讲解。")
+            }
+            "stage_update_board" -> {
+                val title = args.optString("title").takeIf { it.isNotBlank() }
+                val md = args.optString("markdown", "").ifBlank { args.optString("content", "") }
+                val append = args.optBoolean("append", false)
+                uiBridge.onStageBoardUpdate(title, md, append)
+                log(toolName, summary, "done", "append=$append len=${md.length}")
+                JSONObject().put("ok", true).put("append", append).put("message", "白板内容已实时更新。")
+            }
+            "stage_close_board" -> {
+                uiBridge.onStageBoardClose()
+                log(toolName, summary, "done")
+                JSONObject().put("ok", true).put("message", "已关闭交互白板。")
+            }
+            "stage_prompt_user" -> {
+                val title = args.optString("title", "请做出选择").trim().ifEmpty { "请做出选择" }
+                val msg = args.optString("message", "").trim()
+                val arr = args.optJSONArray("options")
+                val opts = mutableListOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length().coerceAtMost(6)) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotEmpty()) opts.add(s)
+                    }
+                }
+                if (opts.isEmpty()) {
+                    opts.addAll(listOf("确认继续", "取消"))
+                }
+                val allowVoice = args.optBoolean("allow_voice", true)
+                val req = StagePromptRequest(title = title, message = msg, options = opts, allowVoice = allowVoice)
+                val deferred = CompletableDeferred<String?>()
+                pendingStagePrompts[req.promptId] = req to deferred
+
+                val svc = OmniAccessibilityService.instance
+                if (!uiBridge.isActivityForeground() && svc != null) {
+                    svc.showFloatingStagePrompt(req) { picked -> resolveStagePrompt(req.promptId, picked) }
+                } else {
+                    uiBridge.onStagePromptRequested(req) { picked -> resolveStagePrompt(req.promptId, picked) }
+                }
+                val picked = withTimeoutOrNull(45_000L) { deferred.await() }
+                pendingStagePrompts.remove(req.promptId)
+                svc?.hideFloatingStagePrompt()
+                if (picked == null) {
+                    log(toolName, summary, "denied", "用户未选择或关闭卡片")
+                    JSONObject().put("ok", false).put("dismissed", true).put("message", "用户关掉了这张选择卡片，没有选择。")
+                } else {
+                    log(toolName, summary, "done", "选择：$picked")
+                    JSONObject().put("ok", true).put("selected", picked).put("message", "用户选择了：「$picked」，请按该选择继续。")
+                }
+            }
+            else -> JSONObject().put("ok", false).put("message", "未知 Stage 工具: $toolName")
+        }
+    }
+
+    private fun execScreenAnnotate(args: JSONObject, summary: String): JSONObject {
+        val svc = OmniAccessibilityService.instance ?: return noAccessibilityError("screen_annotate", summary)
+        val parsed = ScreenAnnotation.parseList(args.optJSONArray("annotations"), lastGridCols, lastGridRows)
+        if (parsed.isEmpty()) {
+            return JSONObject().put("ok", false).put("message", "annotations 参数为空，请至少传入 1 个标注项。")
+        }
+        val clearPrev = args.optBoolean("clear_previous", true)
+        val autoFade = args.optInt("auto_fade_sec", 18).coerceIn(3, 120)
+        svc.showScreenAnnotations(parsed, clearPrev, autoFade)
+        log("screen_annotate", summary, "done", "count=${parsed.size} fade=${autoFade}s")
+        return JSONObject()
+            .put("ok", true)
+            .put("count", parsed.size)
+            .put("message", "已在手机屏幕上绘制 ${parsed.size} 处高亮指引标注（触摸穿透，不遮挡用户点击），请直接边指路边语音讲解。")
+    }
+
+    private fun execScreenClearAnnotations(summary: String): JSONObject {
+        OmniAccessibilityService.instance?.clearScreenAnnotations()
+        log("screen_clear_annotations", summary, "done")
+        return JSONObject().put("ok", true).put("message", "已清除屏幕上的全部指引标注。")
     }
 
     private fun execOpenApp(appName: String, summary: String): JSONObject {
@@ -1341,11 +1509,80 @@ class PhoneAgentController(
                     .put("text", JSONObject().put("type", "string"))
                 ).put("required", JSONArray().put("text")),
                 "sync", false
+            ),
+            // === OmniLive v3.0.0 Mossdive Stage & Bidirectional Visual Teaching Tools ===
+            ToolSpec(
+                "stage_show_board",
+                "【富媒体交互白板】当需要讲题、推导数学公式（支持 LaTeX \$...\$ 与 \$\$...\$\$）、画架构/流程图（支持 ```mermaid 代码块）、写代码、做比价表格或结构化行程/总结时，主动调用此工具弹出精美暗黑交互白板，边展示边用语音讲解！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("title", JSONObject().put("type", "string").put("description", "白板顶部简洁标题，例如「欧拉公式推导」或「三日旅行行程表」"))
+                    .put("markdown", JSONObject().put("type", "string").put("description", "支持 GFM Markdown、表格、代码块、LaTeX 公式与 ```mermaid 流程图"))
+                    .put("mode", JSONObject().put("type", "string").put("description", "可选：rich（默认）/ math / diagram / code"))
+                ).put("required", JSONArray().put("title").put("markdown")),
+                "sync", true
+            ),
+            ToolSpec(
+                "stage_update_board",
+                "实时更新或追加当前已打开的 AI 交互白板内容（适合边讲边逐步追加推导步骤、公式或图表）。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("title", JSONObject().put("type", "string").put("description", "可选新标题"))
+                    .put("markdown", JSONObject().put("type", "string").put("description", "新的 Markdown / LaTeX / Mermaid 内容"))
+                    .put("append", JSONObject().put("type", "boolean").put("description", "true 追加到白板末尾，false 整体替换"))
+                ).put("required", JSONArray().put("markdown")),
+                "sync", true
+            ),
+            ToolSpec(
+                "stage_close_board",
+                "当讲解结束或用户说关掉白板时，关闭当前 AI 交互白板。",
+                JSONObject().put("type", "object").put("properties", JSONObject()),
+                "sync", true
+            ),
+            ToolSpec(
+                "stage_prompt_user",
+                "【交互式决策卡片】当任务有多个明确方案需要用户拍板（例如选择哪个套餐、确认发给哪位联系人、选择解题思路）时，弹出精美选项卡片让用户点选或直接口头回答，并返回用户的最终选择。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("title", JSONObject().put("type", "string").put("description", "卡片主标题问题"))
+                    .put("message", JSONObject().put("type", "string").put("description", "可选补充说明"))
+                    .put("options", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "2~6 个清晰简短的选项文案"))
+                    .put("allow_voice", JSONObject().put("type", "boolean").put("description", "是否支持用户口头说出选项（默认 true）"))
+                ).put("required", JSONArray().put("title").put("options")),
+                "async_query", true
+            ),
+            ToolSpec(
+                "screen_annotate",
+                "【AI 屏幕指路画板（只画不点）】当你教用户自己操作手机、讲解屏幕内容或指出某个按钮位置时，直接在当前屏幕上绘制触摸穿透的霓虹高亮框（box）、圆圈（circle）、指向箭头（arrow）、文字气泡（label）或聚光灯遮罩（spotlight）！",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("annotations", JSONObject().put("type", "array").put("items", JSONObject().put("type", "object").put("properties", JSONObject()
+                        .put("kind", JSONObject().put("type", "string").put("enum", JSONArray().put("box").put("circle").put("arrow").put("label").put("spotlight")))
+                        .put("rx", JSONObject().put("type", "number").put("description", "中心水平归一化坐标 0~1"))
+                        .put("ry", JSONObject().put("type", "number").put("description", "中心垂直归一化坐标 0~1"))
+                        .put("grid_cell", JSONObject().put("type", "string").put("description", "可选：用全屏网格编号如 C5 代替 rx/ry"))
+                        .put("width", JSONObject().put("type", "number").put("description", "框宽比例 0.04~0.95"))
+                        .put("height", JSONObject().put("type", "number").put("description", "框高比例 0.03~0.95"))
+                        .put("to_rx", JSONObject().put("type", "number").put("description", "箭头终点水平坐标 0~1"))
+                        .put("to_ry", JSONObject().put("type", "number").put("description", "箭头终点垂直坐标 0~1"))
+                        .put("text", JSONObject().put("type", "string").put("description", "高亮气泡提示文案"))
+                        .put("color", JSONObject().put("type", "string").put("description", "颜色：cyan/green/amber/red/purple 或 #RRGGBB"))
+                    )))
+                    .put("clear_previous", JSONObject().put("type", "boolean").put("description", "是否先清除旧标注（默认 true）"))
+                    .put("auto_fade_sec", JSONObject().put("type", "integer").put("description", "自动淡出秒数（默认 18）"))
+                ).put("required", JSONArray().put("annotations")),
+                "sync", true
+            ),
+            ToolSpec(
+                "screen_clear_annotations",
+                "立即清除手机屏幕上的所有 AI 指路标注框与箭头。",
+                JSONObject().put("type", "object").put("properties", JSONObject()),
+                "sync", true
             )
         )
 
-        fun mossToolsJson(): JSONArray = JSONArray().apply {
-            for (t in canonicalSpecs()) {
+        private fun filteredSpecs(includePhoneTools: Boolean): List<ToolSpec> =
+            if (includePhoneTools) canonicalSpecs()
+            else canonicalSpecs().filter { it.name.startsWith("stage_") }
+
+        fun mossToolsJson(includePhoneTools: Boolean = true): JSONArray = JSONArray().apply {
+            for (t in filteredSpecs(includePhoneTools)) {
                 put(JSONObject().apply {
                     put("type", "function")
                     put("name", t.name)
@@ -1357,8 +1594,8 @@ class PhoneAgentController(
             }
         }
 
-        fun openAiToolsJson(): JSONArray = JSONArray().apply {
-            for (t in canonicalSpecs()) {
+        fun openAiToolsJson(includePhoneTools: Boolean = true): JSONArray = JSONArray().apply {
+            for (t in filteredSpecs(includePhoneTools)) {
                 put(JSONObject().apply {
                     put("type", "function")
                     put("name", t.name)
@@ -1368,9 +1605,9 @@ class PhoneAgentController(
             }
         }
 
-        fun geminiToolsJson(): JSONArray = JSONArray().put(
+        fun geminiToolsJson(includePhoneTools: Boolean = true): JSONArray = JSONArray().put(
             JSONObject().put("functionDeclarations", JSONArray().apply {
-                for (t in canonicalSpecs()) {
+                for (t in filteredSpecs(includePhoneTools)) {
                     put(JSONObject().apply {
                         put("name", t.name)
                         put("description", t.desc)

@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+<title>OmniLive Stage Board</title>
+<link rel="stylesheet" href="./vendor/katex.min.css" />
+<style>
+  :root {
+    --bg: #070B14;
+    --surface: #101829;
+    --surface-2: #162238;
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #F1F5F9;
+    --muted: #94A3B8;
+    --accent: #38BDF8;
+    --emerald: #34D399;
+    --amber: #FBBF24;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Segoe UI", Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.72;
+    word-break: break-word;
+    overflow-x: hidden;
+  }
+  #board-root {
+    padding: 16px 16px 40px 16px;
+    max-width: 860px;
+    margin: 0 auto;
+  }
+  #board-empty {
+    text-align: center;
+    color: var(--muted);
+    padding: 48px 16px;
+    font-size: 14px;
+  }
+  .board-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--emerald);
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    border-radius: 999px;
+    padding: 3px 10px;
+    margin-bottom: 10px;
+  }
+  #board-title {
+    margin: 0 0 14px 0;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: #FFFFFF;
+    letter-spacing: -0.01em;
+  }
+  #board-content h1, #board-content h2, #board-content h3 {
+    color: #F8FAFC;
+    margin: 20px 0 10px 0;
+    line-height: 1.35;
+  }
+  #board-content h1 { font-size: 19px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  #board-content h2 { font-size: 17px; color: #7DD3FC; }
+  #board-content h3 { font-size: 15.5px; color: #A7F3D0; }
+  #board-content p { margin: 10px 0; }
+  #board-content ul, #board-content ol { padding-left: 22px; margin: 10px 0; }
+  #board-content li { margin: 5px 0; }
+  #board-content strong { color: #FFFFFF; font-weight: 700; }
+  #board-content a { color: var(--accent); text-decoration: none; border-bottom: 1px dashed rgba(56,189,248,0.45); }
+  #board-content blockquote {
+    margin: 12px 0;
+    padding: 10px 14px;
+    border-left: 3px solid var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+    border-radius: 0 10px 10px 0;
+    color: #CBD5E1;
+  }
+  #board-content hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
+  #board-content code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    background: rgba(148, 163, 184, 0.16);
+    color: #7DD3FC;
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+  .code-wrap {
+    position: relative;
+    margin: 14px 0;
+    background: #0B1220;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px;
+    background: rgba(30, 41, 59, 0.65);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .copy-btn {
+    background: rgba(56, 189, 248, 0.15);
+    color: #7DD3FC;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 6px;
+    padding: 2px 9px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .code-wrap pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    line-height: 1.55;
+  }
+  .code-wrap pre code {
+    background: transparent;
+    color: #E2E8F0;
+    padding: 0;
+    font-size: 12.5px;
+  }
+  .table-wrap {
+    overflow-x: auto;
+    margin: 14px 0;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    background: var(--surface);
+  }
+  th, td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid rgba(148,163,184,0.1);
+    text-align: left;
+  }
+  th {
+    background: var(--surface-2);
+    color: #7DD3FC;
+    font-weight: 600;
+  }
+  tr:last-child td { border-bottom: none; }
+  .math-display {
+    overflow-x: auto;
+    padding: 12px 14px;
+    margin: 14px 0;
+    background: rgba(16, 24, 41, 0.85);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    border-radius: 12px;
+    text-align: center;
+  }
+  .katex { font-size: 1.08em; color: #F8FAFC; }
+  .mermaid-card {
+    margin: 14px 0;
+    padding: 14px 10px;
+    background: #0B1220;
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    border-radius: 14px;
+    overflow-x: auto;
+    text-align: center;
+  }
+  .mermaid-card svg {
+    max-width: 100%;
+    height: auto;
+  }
+  .fade-in {
+    animation: fadeSlide 0.22s ease-out;
+  }
+  @keyframes fadeSlide {
+    from { opacity: 0.4; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+</style>
+</head>
+<body>
+<div id="board-root">
+  <div id="board-header" style="display:none;">
+    <div class="board-badge" id="board-badge">● AI 实时交互白板</div>
+    <h1 id="board-title"></h1>
+  </div>
+  <div id="board-empty">等待 AI 生成白板内容（支持 Markdown · LaTeX 公式 · Mermaid 流程图 · 表格与代码）…</div>
+  <div id="board-content"></div>
+</div>
+
+<script src="./vendor/marked.umd.js"></script>
+<script src="./vendor/purify.min.js"></script>
+<script src="./vendor/katex.min.js"></script>
+<script src="./vendor/mermaid.min.js"></script>
+<script>
+(function() {
+  var state = { title: "", markdown: "", mode: "rich" };
+  var mermaidReady = false;
+  var renderSeq = 0;
+
+  if (window.mermaid) {
+    try {
+      window.mermaid.initialize({
+        startOnLoad: false,
+        theme: "dark",
+        securityLevel: "strict",
+        themeVariables: {
+          darkMode: true,
+          background: "#0B1220",
+          primaryColor: "#162A4A",
+          primaryTextColor: "#F8FAFC",
+          primaryBorderColor: "#38BDF8",
+          lineColor: "#7DD3FC",
+          secondaryColor: "#1E293B",
+          tertiaryColor: "#0F172A"
+        }
+      });
+      mermaidReady = true;
+    } catch (e) {}
+  }
+
+  function bridgeCopy(text, btn) {
+    try {
+      if (window.OmniBoardBridge && typeof window.OmniBoardBridge.copyText === "function") {
+        window.OmniBoardBridge.copyText(text);
+      } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.omniBoard) {
+        window.webkit.messageHandlers.omniBoard.postMessage({ action: "copy", text: text });
+      } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(text);
+      }
+      if (btn) {
+        var old = btn.textContent;
+        btn.textContent = "已复制";
+        setTimeout(function() { btn.textContent = old; }, 1400);
+      }
+    } catch (e) {}
+  }
+
+  function renderMarkdownWithMathAndMermaid(md) {
+    var codeBlocks = [];
+    var mathBlocks = [];
+    var mermaidBlocks = [];
+
+    // 1. Extract fenced code blocks (including ```mermaid) first so $ inside code is untouched
+    var src = String(md || "").replace(/\r\n/g, "\n");
+    src = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function(_, lang, body) {
+      var lowLang = (lang || "").trim().toLowerCase();
+      if (lowLang === "mermaid") {
+        var mId = mermaidBlocks.length;
+        mermaidBlocks.push(body.trim());
+        return "\n<div class=\"mermaid-slot\" data-mmd=\"" + mId + "\"></div>\n";
+      }
+      var cId = codeBlocks.length;
+      codeBlocks.push({ lang: lowLang || "code", body: body });
+      return "\n<div class=\"code-slot\" data-code=\"" + cId + "\"></div>\n";
+    });
+
+    // 2. Extract inline code spans
+    var inlineCodes = [];
+    src = src.replace(/`([^`\n]+)`/g, function(_, code) {
+      var id = inlineCodes.length;
+      inlineCodes.push(code);
+      return "%%INLINECODE_" + id + "%%";
+    });
+
+    // 3. Extract display math $$...$$ and \[...\]
+    src = src.replace(/\$\$([\s\S]+?)\$\$/g, function(_, expr) {
+      var id = mathBlocks.length;
+      mathBlocks.push({ expr: expr.trim(), display: true });
+      return "\n<div class=\"math-slot\" data-math=\"" + id + "\"></div>\n";
+    });
+    src = src.replace(/\\\[([\s\S]+?)\\\]/g, function(_, expr) {
+      var id = mathBlocks.length;
+      mathBlocks.push({ expr: expr.trim(), display: true });
+      return "\n<div class=\"math-slot\" data-math=\"" + id + "\"></div>\n";
+    });
+
+    // 4. Extract inline math $...$ and \(...\)
+    src = src.replace(/\\\((.+?)\\\)/g, function(_, expr) {
+      var id = mathBlocks.length;
+      mathBlocks.push({ expr: expr.trim(), display: false });
+      return "<span class=\"math-slot\" data-math=\"" + id + "\"></span>";
+    });
+    src = src.replace(/(^|[^\\$])\$([^\n$]+?)\$(?!\$)/g, function(_, prefix, expr) {
+      if (/^\s*$/.test(expr)) return prefix + "$" + expr + "$";
+      var id = mathBlocks.length;
+      mathBlocks.push({ expr: expr.trim(), display: false });
+      return prefix + "<span class=\"math-slot\" data-math=\"" + id + "\"></span>";
+    });
+
+    // 5. Restore inline code markers as backticks for marked
+    src = src.replace(/%%INLINECODE_(\d+)%%/g, function(_, idx) {
+      return "`" + inlineCodes[Number(idx)] + "`";
+    });
+
+    // 6. Parse Markdown & sanitize strictly via DOMPurify
+    var rawHtml = window.marked ? window.marked.parse(src, { gfm: true, breaks: true }) : src;
+    var cleanHtml = window.DOMPurify
+      ? window.DOMPurify.sanitize(rawHtml, {
+          ADD_ATTR: ["data-math", "data-mmd", "data-code"]
+        })
+      : rawHtml;
+
+    var container = document.getElementById("board-content");
+    container.innerHTML = cleanHtml;
+    container.classList.remove("fade-in");
+    void container.offsetWidth;
+    container.classList.add("fade-in");
+
+    // 7. Wrap tables for horizontal scrolling
+    container.querySelectorAll("table").forEach(function(tbl) {
+      if (tbl.parentElement && !tbl.parentElement.classList.contains("table-wrap")) {
+        var wrap = document.createElement("div");
+        wrap.className = "table-wrap";
+        tbl.parentNode.insertBefore(wrap, tbl);
+        wrap.appendChild(tbl);
+      }
+    });
+
+    // 8. Hydrate code blocks with copy button
+    container.querySelectorAll(".code-slot").forEach(function(slot) {
+      var item = codeBlocks[Number(slot.getAttribute("data-code"))];
+      if (!item) return;
+      var wrap = document.createElement("div");
+      wrap.className = "code-wrap";
+      var hdr = document.createElement("div");
+      hdr.className = "code-header";
+      var lbl = document.createElement("span");
+      lbl.textContent = item.lang;
+      var btn = document.createElement("button");
+      btn.className = "copy-btn";
+      btn.textContent = "复制";
+      btn.onclick = function() { bridgeCopy(item.body, btn); };
+      hdr.appendChild(lbl);
+      hdr.appendChild(btn);
+      var pre = document.createElement("pre");
+      var code = document.createElement("code");
+      code.textContent = item.body;
+      pre.appendChild(code);
+      wrap.appendChild(hdr);
+      wrap.appendChild(pre);
+      slot.replaceWith(wrap);
+    });
+
+    // 9. Hydrate KaTeX formulas
+    container.querySelectorAll(".math-slot").forEach(function(slot) {
+      var item = mathBlocks[Number(slot.getAttribute("data-math"))];
+      if (!item) return;
+      if (window.katex) {
+        try {
+          var rendered = window.katex.renderToString(item.expr, {
+            displayMode: item.display,
+            throwOnError: false,
+            strict: false
+          });
+          if (item.display) {
+            var box = document.createElement("div");
+            box.className = "math-display";
+            box.innerHTML = rendered;
+            slot.replaceWith(box);
+          } else {
+            var sp = document.createElement("span");
+            sp.innerHTML = rendered;
+            slot.replaceWith(sp);
+          }
+          return;
+        } catch (e) {}
+      }
+      slot.textContent = item.expr;
+    });
+
+    // 10. Hydrate Mermaid diagrams asynchronously
+    var seq = ++renderSeq;
+    var mmdSlots = container.querySelectorAll(".mermaid-slot");
+    mmdSlots.forEach(function(slot, idx) {
+      var code = mermaidBlocks[Number(slot.getAttribute("data-mmd"))];
+      if (!code) return;
+      var card = document.createElement("div");
+      card.className = "mermaid-card";
+      card.textContent = "正在绘制流程图…";
+      slot.replaceWith(card);
+      if (mermaidReady && window.mermaid) {
+        var diagId = "omni_mmd_" + seq + "_" + idx;
+        window.mermaid.render(diagId, code).then(function(res) {
+          if (seq !== renderSeq) return;
+          card.innerHTML = res.svg;
+        }).catch(function() {
+          if (seq !== renderSeq) return;
+          card.innerHTML = "";
+          var pre = document.createElement("pre");
+          pre.style.textAlign = "left";
+          pre.style.margin = "0";
+          pre.style.color = "#CBD5E1";
+          pre.style.fontSize = "12px";
+          pre.textContent = code;
+          card.appendChild(pre);
+        });
+      } else {
+        card.textContent = code;
+      }
+    });
+  }
+
+  window.StageBoard = {
+    render: function(payload) {
+      if (!payload) return;
+      if (typeof payload.title === "string" && payload.title.trim()) {
+        state.title = payload.title.trim();
+      }
+      var incoming = typeof payload.markdown === "string" ? payload.markdown : "";
+      if (payload.append && state.markdown) {
+        state.markdown = state.markdown + "\n\n" + incoming;
+      } else {
+        state.markdown = incoming;
+      }
+      if (payload.mode) state.mode = payload.mode;
+
+      var hdr = document.getElementById("board-header");
+      var empty = document.getElementById("board-empty");
+      var titleEl = document.getElementById("board-title");
+      var badgeEl = document.getElementById("board-badge");
+
+      if (!state.markdown.trim() && !state.title.trim()) {
+        hdr.style.display = "none";
+        empty.style.display = "block";
+        document.getElementById("board-content").innerHTML = "";
+        return;
+      }
+      empty.style.display = "none";
+      hdr.style.display = "block";
+      titleEl.textContent = state.title || "AI 实时交互白板";
+      badgeEl.textContent = payload.append ? "● AI 白板实时更新中" : "● AI 实时交互白板";
+      renderMarkdownWithMathAndMermaid(state.markdown);
+      if (payload.append) {
+        setTimeout(function() {
+          window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+        }, 120);
+      }
+    },
+    clear: function() {
+      state = { title: "", markdown: "", mode: "rich" };
+      document.getElementById("board-header").style.display = "none";
+      document.getElementById("board-empty").style.display = "block";
+      document.getElementById("board-content").innerHTML = "";
+    },
+    getMarkdown: function() {
+      return state.markdown;
+    }
+  };
+})();
+</script>
+</body>
+</html>

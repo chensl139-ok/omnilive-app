@@ -11,6 +11,7 @@ public struct ContentView: View {
     @State private var showPhoneControl = false
     @State private var showVoicePicker = false
     @State private var showDebug = false
+    @State private var showSetupWizard = false
     @State private var editingPreset: QuickPreset?
     @State private var showNewPresetSheet = false
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -59,8 +60,26 @@ public struct ContentView: View {
                     quickLaunchpad
                 }
 
+                if vm.stageBoard.hasContent && vm.stageBoard.isVisible && vm.stageBoard.isMinimized {
+                    Button { vm.reopenStageBoard() } label: {
+                        Text("📋 白板：\(vm.stageBoard.title)（轻点继续展开）")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Color(hex: 0x7DD3FC))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(Color(hex: 0x0C233A).opacity(0.92))
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: 0x38BDF8).opacity(0.45), lineWidth: 1))
+                            .padding(.horizontal, 14)
+                    }
+                }
                 if !vm.bannerText.isEmpty { bannerView }
                 if let req = vm.phoneController.pendingConfirm { confirmCard(req) }
+                if let promptReq = vm.phoneController.pendingStagePrompt {
+                    StagePromptCardView(request: promptReq) { choice in
+                        vm.phoneController.resolveStagePrompt(choice: choice)
+                    }
+                }
                 if vm.callState == "live" { liveExtraStrip }
                 if vm.showTextComposer && vm.callState == "live" { textComposerBar }
                 bottomDock
@@ -87,6 +106,30 @@ public struct ContentView: View {
         .sheet(isPresented: $showDebug) { DebugLogsSheet(logs: vm.debugLogs) }
         .sheet(isPresented: $showNewPresetSheet) { PresetEditorSheet(store: vm.presetStore, editing: nil) }
         .sheet(item: $editingPreset) { preset in PresetEditorSheet(store: vm.presetStore, editing: preset) }
+        .sheet(isPresented: $vm.showStageBoardSheet) {
+            StageBoardSheet(
+                state: vm.stageBoard,
+                onCopyMarkdown: { md in
+                    UIPasteboard.general.string = md
+                    vm.showToast("已复制白板 Markdown")
+                },
+                onMinimize: { vm.minimizeStageBoard() },
+                onClose: { vm.closeStageBoard() }
+            )
+        }
+        .sheet(isPresented: $vm.showLassoSheet) {
+            LassoAnnotateSheet(initialImage: vm.lassoInitialImage) { dataUrl, bounds, note in
+                vm.sendLassoImage(dataUrl: dataUrl, bounds: bounds, note: note)
+            }
+        }
+        .sheet(isPresented: $showSetupWizard) {
+            SetupWizardSheet(vm: vm) { showSettings = true }
+        }
+        .onAppear {
+            if !UserDefaults.standard.bool(forKey: "omnilive_setup_v3_seen") && !vm.activeSettings.isConfigured {
+                showSetupWizard = true
+            }
+        }
     }
 
     private var backdropLayer: some View {
@@ -122,7 +165,7 @@ public struct ContentView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(Color(hex: 0x94A3B8))
                 } else {
-                    Text("v2.0 iOS 原生直连 · 实时音视频理解 · 零内置密钥")
+                    Text("v3.0 iOS 原生直连 · 离线白板 · 圈画提问 · 零内置密钥")
                         .font(.system(size: 11))
                         .foregroundColor(Color(hex: 0x94A3B8))
                 }
@@ -169,6 +212,7 @@ public struct ContentView: View {
                 .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
             }
             Spacer()
+            topIconButton("checkmark.shield", color: Color(hex: 0x7DD3FC)) { showSetupWizard = true }
             topIconButton("clock.arrow.circlepath", color: .white) { showHistory = true }
             topIconButton("iphone.radiowaves.left.and.right", color: vm.configStore.phoneControlEnabled ? Color(hex: 0x6EE7B7) : .gray) { showPhoneControl = true }
             topIconButton("terminal", color: .white) { showDebug = true }
@@ -376,6 +420,12 @@ public struct ContentView: View {
                 .background(Color(hex: 0x0F172A).opacity(0.85))
                 .clipShape(Capsule())
                 .overlay(Capsule().stroke((vm.screenBroadcast.isSharing ? Color(hex: 0x10B981) : Color.white).opacity(0.35), lineWidth: 1))
+
+                Button("✏️ 圈画提问") { vm.openLassoSheet() }
+                    .buttonStyle(OmniPillStyle(accent: Color(hex: 0x7DD3FC)))
+
+                Button("📋 白板") { vm.reopenStageBoard() }
+                    .buttonStyle(OmniPillStyle(accent: Color(hex: 0x6EE7B7)))
 
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                     Text("🖼️ 相册识图")

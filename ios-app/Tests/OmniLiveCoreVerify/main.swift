@@ -115,6 +115,63 @@ struct OmniLiveCoreVerify {
         precondition(!res.ok && res.summary.contains("API Key"))
         print("[PASS] 10. ConnectionTester Unconfigured Guard")
 
-        print("ALL 10 SWIFT CORE VERIFICATION TESTS PASSED!")
+        // 11. v3.0.0 Stage tools catalog & phone-disabled filtering
+        let allMoss = IosPhoneToolCatalog.mossToolsJson(includePhoneTools: true)
+        let stageOnlyMoss = IosPhoneToolCatalog.mossToolsJson(includePhoneTools: false)
+        let allNames = Set(allMoss.compactMap { $0["name"] as? String })
+        let stageNames = Set(stageOnlyMoss.compactMap { $0["name"] as? String })
+        precondition(allNames.count == 9)
+        precondition(stageNames == Set(["stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"]))
+        print("[PASS] 11. v3.0.0 Stage Tools Catalog & Filtering")
+
+        // 12. StageBoardState lifecycle (show, append, replace, minimize, close)
+        var board = StageBoardState()
+        precondition(!board.hasContent)
+        board = board.showing(title: "欧拉公式", markdown: "$$e^{i\\pi}+1=0$$", mode: "math", nowMs: 100)
+        precondition(board.isVisible && !board.isMinimized && board.hasContent)
+        board = board.updating(title: nil, markdown: "推导完成", append: true, nowMs: 200)
+        precondition(board.title == "欧拉公式" && board.markdown.contains("推导完成"))
+        board = board.minimized(true)
+        precondition(board.isMinimized)
+        board = board.closed()
+        precondition(!board.isVisible)
+        print("[PASS] 12. StageBoardState Lifecycle & Streaming Append")
+
+        // 13. LassoBounds Circle-to-Ask geometry & minimum-box expansion
+        let lasso = LassoBounds.fromPoints([(200, 400), (600, 800)], width: 1000, height: 2000)!
+        precondition(abs(lasso.cx - 0.4) < 0.001 && abs(lasso.cy - 0.3) < 0.001)
+        precondition(lasso.buildPromptInstruction(userNote: "帮我翻译").contains("帮我翻译"))
+        let tinyLasso = LassoBounds.fromPoints([(500, 1000)], width: 1000, height: 2000)!
+        precondition(tinyLasso.width >= 0.079 && tinyLasso.height >= 0.059)
+        print("[PASS] 13. LassoBounds Circle-to-Ask Geometry")
+
+        // 14. VoiceIntentParser verbal confirmation & chatter rejection
+        precondition(VoiceIntentParser.parseConfirmIntent("允许") == true)
+        precondition(VoiceIntentParser.parseConfirmIntent("好的确认") == true)
+        precondition(VoiceIntentParser.parseConfirmIntent("拒绝") == false)
+        precondition(VoiceIntentParser.parseConfirmIntent("取消！") == false)
+        precondition(VoiceIntentParser.parseConfirmIntent("今天中午去吃什么好呢我想吃拉面") == nil)
+        print("[PASS] 14. VoiceIntentParser Verbal Confirm & Chatter Rejection")
+
+        // 15. VoiceIntentParser emergency stop & Stage Prompt spoken option matching
+        precondition(VoiceIntentParser.parseEmergencyStopIntent("停"))
+        precondition(VoiceIntentParser.parseEmergencyStopIntent("别动"))
+        precondition(!VoiceIntentParser.parseEmergencyStopIntent("帮我找附近的停车场"))
+        let opts = ["方案一：高铁", "方案二：飞机", "方案三：自驾"]
+        precondition(VoiceIntentParser.matchPromptOption("选第二个", options: opts) == "方案二：飞机")
+        precondition(VoiceIntentParser.matchPromptOption("自驾", options: opts) == "方案三：自驾")
+        precondition(VoiceIntentParser.matchPromptOption("取消", options: opts) == "__CANCEL__")
+        print("[PASS] 15. VoiceIntentParser Emergency Stop & Spoken Option Pick")
+
+        // 16. v3.0.0 Offline Stage Board resource integrity check
+        let stageIndexPath = FileManager.default.currentDirectoryPath + "/Resources/stage-board/index.html"
+        let stageKatexPath = FileManager.default.currentDirectoryPath + "/Resources/stage-board/vendor/katex.min.js"
+        let stageMermaidPath = FileManager.default.currentDirectoryPath + "/Resources/stage-board/vendor/mermaid.min.js"
+        precondition(FileManager.default.fileExists(atPath: stageIndexPath), "Missing Resources/stage-board/index.html")
+        precondition(FileManager.default.fileExists(atPath: stageKatexPath), "Missing katex.min.js")
+        precondition(FileManager.default.fileExists(atPath: stageMermaidPath), "Missing mermaid.min.js")
+        print("[PASS] 16. Offline Stage Board Resource Bundle Integrity")
+
+        print("ALL 16 SWIFT CORE VERIFICATION TESTS PASSED!")
     }
 }

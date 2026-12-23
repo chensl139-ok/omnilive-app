@@ -44,6 +44,10 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     @Published public var mossVoices: [VoiceItem] = ProviderCatalog.byId("moss_live").defaultVoices
     @Published public var showTextComposer: Bool = false
     @Published public var showingTranscriptStage: Bool = false
+    @Published public var stageBoard: StageBoardState = StageBoardState()
+    @Published public var showStageBoardSheet: Bool = false
+    @Published public var showLassoSheet: Bool = false
+    @Published public var lassoInitialImage: UIImage? = nil
 
     public let configStore = AppConfigStore()
     public let historyStore = SessionHistoryStore()
@@ -73,6 +77,21 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         cameraEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         screenBroadcast.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         phoneController.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        phoneController.onStageBoardShow = { [weak self] title, md, mode in
+            guard let self = self else { return }
+            self.stageBoard = self.stageBoard.showing(title: title, markdown: md, mode: mode)
+            self.showStageBoardSheet = true
+        }
+        phoneController.onStageBoardUpdate = { [weak self] title, md, append in
+            guard let self = self else { return }
+            self.stageBoard = self.stageBoard.updating(title: title, markdown: md, append: append)
+            self.showStageBoardSheet = true
+        }
+        phoneController.onStageBoardClose = { [weak self] in
+            guard let self = self else { return }
+            self.stageBoard = self.stageBoard.closed()
+            self.showStageBoardSheet = false
+        }
 
         cameraEngine.getCaptureSamples = { [weak self] in
             self?.audioEngine.getCaptureSamples() ?? 0
@@ -171,6 +190,12 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
             } else {
                 startCall(preset: preset)
             }
+        case "lasso":
+            if callState == "live" {
+                openLassoSheet()
+            } else {
+                startCall(preset: preset)
+            }
         default:
             if callState == "live" {
                 if !preset.promptText.isEmpty {
@@ -181,6 +206,53 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
                 startCall(preset: preset)
             }
         }
+    }
+
+    public func openLassoSheet() {
+        guard callState == "live" else {
+            showToast("请先发起通话后再使用圈画提问")
+            return
+        }
+        lassoInitialImage = cameraEngine.isActive ? cameraEngine.captureLatestUIImage() : nil
+        showLassoSheet = true
+    }
+
+    public func sendLassoImage(dataUrl: String, bounds: LassoBounds, note: String) {
+        guard callState == "live" else { return }
+        let prompt = bounds.buildPromptInstruction(userNote: note)
+        activeAdapter?.sendImageSnapshot(dataUrl: dataUrl, prompt: prompt)
+        showingTranscriptStage = true
+        let cxPct = Int(bounds.cx * 100)
+        let cyPct = Int(bounds.cy * 100)
+        transcripts.append(
+            TranscriptItem(
+                id: "u:lasso:\(UUID().uuidString.prefix(6))",
+                role: "user",
+                text: "✏️ [圈画提问 · 区域 (\(cxPct)%, \(cyPct)%)]\(note.isEmpty ? "" : " \(note)")",
+                isFinal: true
+            )
+        )
+        showToast("已发送圈画区域给 AI")
+    }
+
+    public func reopenStageBoard() {
+        guard stageBoard.hasContent else {
+            showToast("暂无 AI 白板内容，可直接说「打开白板讲题或画流程图」")
+            return
+        }
+        stageBoard = stageBoard.minimized(false)
+        stageBoard.isVisible = true
+        showStageBoardSheet = true
+    }
+
+    public func minimizeStageBoard() {
+        stageBoard = stageBoard.minimized(true)
+        showStageBoardSheet = false
+    }
+
+    public func closeStageBoard() {
+        stageBoard = stageBoard.closed()
+        showStageBoardSheet = false
     }
 
     public func replaySession(_ session: SavedSession) {
@@ -347,6 +419,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         screenBroadcast.stopListening()
         audioEngine.stop()
         phoneController.resolveConfirmation(approved: false)
+        phoneController.resolveStagePrompt(choice: nil)
     }
 
     private func finishCallLocally(_ detail: String) {
@@ -355,6 +428,9 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         orbState = "idle"
         callDurationSec = 0
         showTextComposer = false
+        showStageBoardSheet = false
+        showLassoSheet = false
+        stageBoard = stageBoard.closed()
         pendingPreset = nil
         stopMedia()
         showingTranscriptStage = !transcripts.isEmpty
@@ -463,6 +539,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
                     switch preset.actionType {
                     case "camera": self.toggleCamera()
                     case "screen": self.showToast("已接通！点击下方「共享屏幕」即可开始实时全屏视觉理解")
+                    case "lasso": self.openLassoSheet()
                     case "prompt":
                         if !preset.promptText.isEmpty {
                             try? await Task.sleep(nanoseconds: 450_000_000)
@@ -493,6 +570,13 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     public nonisolated func onTranscript(role: String, text: String, mode: String, final: Bool, key: String) {
         Task { @MainActor in
             if text.isEmpty && !final { return }
+            if role == "user" && final && !text.isEmpty {
+                if let decision = self.phoneController.tryResolveConfirmationByVoice(text) {
+                    self.showToast(decision ? "🎙️ 已口头允许执行" : "🎙️ 已口头拒绝操作")
+                } else if let picked = self.phoneController.tryResolveStagePromptByVoice(text) {
+                    self.showToast(picked == "__CANCEL__" ? "🎙️ 已口头取消卡片" : "🎙️ 已口头选择：\(picked)")
+                }
+            }
             self.showingTranscriptStage = true
             if let idx = self.transcripts.firstIndex(where: { $0.id == key }) {
                 if mode == "delta" {
