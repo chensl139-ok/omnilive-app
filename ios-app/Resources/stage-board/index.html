@@ -7,15 +7,17 @@
 <link rel="stylesheet" href="./vendor/katex.min.css" />
 <style>
   :root {
-    --bg: #070B14;
-    --surface: #101829;
-    --surface-2: #162238;
-    --border: rgba(148, 163, 184, 0.18);
-    --text: #F1F5F9;
-    --muted: #94A3B8;
-    --accent: #38BDF8;
+    --bg: #050811;
+    --surface: #0C1222;
+    --surface-2: #121B30;
+    --border: rgba(255, 255, 255, 0.11);
+    --border-gold: rgba(229, 201, 139, 0.28);
+    --text: #F8FAFC;
+    --muted: #8C9BB5;
+    --gold: #E5C98B;
+    --accent: #60A5FA;
+    --aurora: #2DD4BF;
     --emerald: #34D399;
-    --amber: #FBBF24;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -25,104 +27,112 @@
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Segoe UI", Roboto, sans-serif;
     font-size: 15px;
-    line-height: 1.72;
+    line-height: 1.76;
     word-break: break-word;
     overflow-x: hidden;
   }
   #board-root {
-    padding: 16px 16px 40px 16px;
+    padding: 18px 18px 44px 18px;
     max-width: 860px;
     margin: 0 auto;
   }
   #board-empty {
     text-align: center;
     color: var(--muted);
-    padding: 48px 16px;
+    padding: 52px 18px;
     font-size: 14px;
   }
   .board-badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--emerald);
-    background: rgba(16, 185, 129, 0.12);
-    border: 1px solid rgba(16, 185, 129, 0.28);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--gold);
+    background: rgba(229, 201, 139, 0.10);
+    border: 1px solid var(--border-gold);
     border-radius: 999px;
-    padding: 3px 10px;
+    padding: 3px 11px;
     margin-bottom: 10px;
   }
   #board-title {
-    margin: 0 0 14px 0;
-    font-size: 20px;
+    margin: 0 0 16px 0;
+    font-size: 21px;
     font-weight: 700;
     line-height: 1.35;
     color: #FFFFFF;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
   #board-content h1, #board-content h2, #board-content h3 {
     color: #F8FAFC;
-    margin: 20px 0 10px 0;
-    line-height: 1.35;
+    margin: 22px 0 10px 0;
+    line-height: 1.38;
   }
-  #board-content h1 { font-size: 19px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
-  #board-content h2 { font-size: 17px; color: #7DD3FC; }
-  #board-content h3 { font-size: 15.5px; color: #A7F3D0; }
-  #board-content p { margin: 10px 0; }
+  #board-content h1 {
+    font-size: 19px;
+    color: var(--gold);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  #board-content h2 { font-size: 17px; color: #93C5FD; }
+  #board-content h3 { font-size: 15.5px; color: #5EEAD4; }
+  #board-content p { margin: 10px 0; color: #E2E8F0; }
   #board-content ul, #board-content ol { padding-left: 22px; margin: 10px 0; }
-  #board-content li { margin: 5px 0; }
+  #board-content li { margin: 6px 0; color: #E2E8F0; }
   #board-content strong { color: #FFFFFF; font-weight: 700; }
-  #board-content a { color: var(--accent); text-decoration: none; border-bottom: 1px dashed rgba(56,189,248,0.45); }
+  #board-content a { color: var(--accent); text-decoration: none; border-bottom: 1px dashed rgba(96,165,250,0.45); }
   #board-content blockquote {
-    margin: 12px 0;
-    padding: 10px 14px;
-    border-left: 3px solid var(--accent);
-    background: rgba(56, 189, 248, 0.08);
-    border-radius: 0 10px 10px 0;
+    margin: 14px 0;
+    padding: 12px 16px;
+    border-left: 3px solid var(--gold);
+    background: rgba(229, 201, 139, 0.07);
+    border-radius: 0 12px 12px 0;
     color: #CBD5E1;
   }
-  #board-content hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
+  #board-content hr { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
   #board-content code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 13px;
-    background: rgba(148, 163, 184, 0.16);
-    color: #7DD3FC;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--gold);
     padding: 2px 6px;
     border-radius: 6px;
   }
   .code-wrap {
     position: relative;
-    margin: 14px 0;
-    background: #0B1220;
+    margin: 16px 0;
+    background: #080D19;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 14px;
     overflow: hidden;
   }
   .code-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px;
-    background: rgba(30, 41, 59, 0.65);
+    padding: 7px 14px;
+    background: rgba(255, 255, 255, 0.04);
     border-bottom: 1px solid var(--border);
     font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--muted);
   }
   .copy-btn {
-    background: rgba(56, 189, 248, 0.15);
-    color: #7DD3FC;
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    border-radius: 6px;
-    padding: 2px 9px;
+    background: rgba(229, 201, 139, 0.14);
+    color: var(--gold);
+    border: 1px solid var(--border-gold);
+    border-radius: 999px;
+    padding: 2px 10px;
     font-size: 11px;
     cursor: pointer;
   }
   .code-wrap pre {
     margin: 0;
-    padding: 12px 14px;
+    padding: 14px;
     overflow-x: auto;
-    line-height: 1.55;
+    line-height: 1.58;
   }
   .code-wrap pre code {
     background: transparent;
@@ -132,8 +142,8 @@
   }
   .table-wrap {
     overflow-x: auto;
-    margin: 14px 0;
-    border-radius: 12px;
+    margin: 16px 0;
+    border-radius: 14px;
     border: 1px solid var(--border);
   }
   table {
@@ -143,33 +153,33 @@
     background: var(--surface);
   }
   th, td {
-    padding: 9px 12px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--border);
-    border-right: 1px solid rgba(148,163,184,0.1);
+    border-right: 1px solid rgba(255,255,255,0.06);
     text-align: left;
   }
   th {
     background: var(--surface-2);
-    color: #7DD3FC;
+    color: var(--gold);
     font-weight: 600;
   }
   tr:last-child td { border-bottom: none; }
   .math-display {
     overflow-x: auto;
-    padding: 12px 14px;
-    margin: 14px 0;
-    background: rgba(16, 24, 41, 0.85);
-    border: 1px solid rgba(56, 189, 248, 0.22);
-    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 16px 0;
+    background: linear-gradient(180deg, rgba(18, 27, 48, 0.85), rgba(10, 15, 28, 0.92));
+    border: 1px solid var(--border-gold);
+    border-radius: 14px;
     text-align: center;
   }
   .katex { font-size: 1.08em; color: #F8FAFC; }
   .mermaid-card {
-    margin: 14px 0;
-    padding: 14px 10px;
-    background: #0B1220;
-    border: 1px solid rgba(56, 189, 248, 0.24);
-    border-radius: 14px;
+    margin: 16px 0;
+    padding: 16px 12px;
+    background: linear-gradient(180deg, #0B1120, #070B14);
+    border: 1px solid rgba(96, 165, 250, 0.24);
+    border-radius: 16px;
     overflow-x: auto;
     text-align: center;
   }
@@ -178,7 +188,7 @@
     height: auto;
   }
   .fade-in {
-    animation: fadeSlide 0.22s ease-out;
+    animation: fadeSlide 0.24s ease-out;
   }
   @keyframes fadeSlide {
     from { opacity: 0.4; transform: translateY(4px); }
@@ -189,7 +199,7 @@
 <body>
 <div id="board-root">
   <div id="board-header" style="display:none;">
-    <div class="board-badge" id="board-badge">● AI 实时交互白板</div>
+    <div class="board-badge" id="board-badge">STAGE BOARD · AI 交互白板</div>
     <h1 id="board-title"></h1>
   </div>
   <div id="board-empty">等待 AI 生成白板内容（支持 Markdown · LaTeX 公式 · Mermaid 流程图 · 表格与代码）…</div>
@@ -212,19 +222,57 @@
         startOnLoad: false,
         theme: "dark",
         securityLevel: "strict",
+        suppressErrorRendering: true,
+        flowchart: { htmlLabels: false, curve: "basis" },
         themeVariables: {
           darkMode: true,
-          background: "#0B1220",
-          primaryColor: "#162A4A",
+          background: "#080D1A",
+          primaryColor: "#131D33",
           primaryTextColor: "#F8FAFC",
-          primaryBorderColor: "#38BDF8",
-          lineColor: "#7DD3FC",
-          secondaryColor: "#1E293B",
-          tertiaryColor: "#0F172A"
+          primaryBorderColor: "#E5C98B",
+          lineColor: "#60A5FA",
+          secondaryColor: "#0F172A",
+          tertiaryColor: "#0B1120",
+          edgeLabelBackground: "#0C1222"
         }
       });
       mermaidReady = true;
     } catch (e) {}
+  }
+
+  function sanitizeMermaidCode(raw) {
+    var src = String(raw || "").trim();
+    if (!src) return src;
+    var lines = src.split("\n");
+    var first = lines[0].trim().toLowerCase();
+    var isFlow = first.indexOf("graph ") === 0 || first.indexOf("flowchart ") === 0;
+    if (!isFlow) return src;
+
+    return lines.map(function(line, idx) {
+      if (idx === 0) return line;
+      var trimmed = line.trim();
+      if (!trimmed || trimmed.indexOf("%%") === 0 || trimmed.indexOf("style ") === 0 ||
+          trimmed.indexOf("classDef ") === 0 || trimmed.indexOf("class ") === 0 ||
+          trimmed.indexOf("subgraph ") === 0 || trimmed === "end") {
+        return line;
+      }
+      var out = line.replace(
+        /"[^"\n]*"|(\b[A-Za-z0-9_]+)\[(?!\[|")([^\]\n]+?)\]|(\b[A-Za-z0-9_]+)\{(?!\{|")([^\}\n]+?)\}|(\b[A-Za-z0-9_]+)\((?!\(|\[|")([^\)\n]+?)\)/g,
+        function(match, sqId, sqLbl, dmId, dmLbl, rdId, rdLbl) {
+          if (sqId) return sqId + '["' + sqLbl.replace(/"/g, "'").replace(/<br\s*\/?>/gi, " ") + '"]';
+          if (dmId) return dmId + '{"' + dmLbl.replace(/"/g, "'").replace(/<br\s*\/?>/gi, " ") + '"}';
+          if (rdId) return rdId + '("' + rdLbl.replace(/"/g, "'").replace(/<br\s*\/?>/gi, " ") + '")';
+          return match;
+        }
+      );
+      out = out.replace(/\|(?!")([^|\n]+?)\|/g, function(_, lbl) {
+        if (/[\(\)\[\]\^\=\+\*\/:]/.test(lbl)) {
+          return '|"' + lbl.replace(/"/g, "'") + '"|';
+        }
+        return "|" + lbl + "|";
+      });
+      return out;
+    }).join("\n");
   }
 
   function bridgeCopy(text, btn) {
@@ -371,35 +419,47 @@
     var seq = ++renderSeq;
     var mmdSlots = container.querySelectorAll(".mermaid-slot");
     mmdSlots.forEach(function(slot, idx) {
-      var code = mermaidBlocks[Number(slot.getAttribute("data-mmd"))];
-      if (!code) return;
+      var rawCode = mermaidBlocks[Number(slot.getAttribute("data-mmd"))];
+      if (!rawCode) return;
+      var safeCode = sanitizeMermaidCode(rawCode);
       var card = document.createElement("div");
       card.className = "mermaid-card";
-      card.textContent = "正在绘制流程图…";
+      card.textContent = "正在渲染矢量流程图…";
       slot.replaceWith(card);
       if (mermaidReady && window.mermaid) {
         var diagId = "omni_mmd_" + seq + "_" + idx;
-        window.mermaid.render(diagId, code).then(function(res) {
+        window.mermaid.render(diagId, safeCode).then(function(res) {
           if (seq !== renderSeq) return;
           card.innerHTML = res.svg;
         }).catch(function() {
-          if (seq !== renderSeq) return;
-          card.innerHTML = "";
-          var pre = document.createElement("pre");
-          pre.style.textAlign = "left";
-          pre.style.margin = "0";
-          pre.style.color = "#CBD5E1";
-          pre.style.fontSize = "12px";
-          pre.textContent = code;
-          card.appendChild(pre);
+          var stale1 = document.getElementById("d" + diagId);
+          if (stale1) stale1.remove();
+          var retryId = "omni_mmd_raw_" + seq + "_" + idx;
+          window.mermaid.render(retryId, rawCode).then(function(res2) {
+            if (seq !== renderSeq) return;
+            card.innerHTML = res2.svg;
+          }).catch(function() {
+            var stale2 = document.getElementById("d" + retryId);
+            if (stale2) stale2.remove();
+            if (seq !== renderSeq) return;
+            card.innerHTML = "";
+            var pre = document.createElement("pre");
+            pre.style.textAlign = "left";
+            pre.style.margin = "0";
+            pre.style.color = "#CBD5E1";
+            pre.style.fontSize = "12px";
+            pre.textContent = rawCode;
+            card.appendChild(pre);
+          });
         });
       } else {
-        card.textContent = code;
+        card.textContent = rawCode;
       }
     });
   }
 
   window.StageBoard = {
+    sanitizeMermaidCode: sanitizeMermaidCode,
     render: function(payload) {
       if (!payload) return;
       if (typeof payload.title === "string" && payload.title.trim()) {
@@ -427,7 +487,7 @@
       empty.style.display = "none";
       hdr.style.display = "block";
       titleEl.textContent = state.title || "AI 实时交互白板";
-      badgeEl.textContent = payload.append ? "● AI 白板实时更新中" : "● AI 实时交互白板";
+      badgeEl.textContent = payload.append ? "STAGE BOARD · 实时更新中" : "STAGE BOARD · AI 交互白板";
       renderMarkdownWithMathAndMermaid(state.markdown);
       if (payload.append) {
         setTimeout(function() {

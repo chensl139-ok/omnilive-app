@@ -3,7 +3,7 @@ package com.omnilive.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
@@ -23,6 +23,7 @@ import androidx.appcompat.widget.AppCompatButton
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.omnilive.app.R
+import com.omnilive.app.core.DesignTokens
 import com.omnilive.app.model.AppConfigStore
 import com.omnilive.app.model.ConversationHistoryStore
 import com.omnilive.app.model.ProviderCatalog
@@ -43,34 +44,10 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Modular, dark-themed BottomSheet dialogs for OmniLive v2.0.0:
- * Provider Picker, Complete Multi-Provider Settings (+ 1-tap Connection Test),
- * Conversation History Archive, Custom Preset Editor, In-Call Quick Voice Switcher,
- * Phone Agent & Hard-Guardrail Center, and Protocol Debug Logs.
+ * Obsidian Titanium & Liquid Aurora BottomSheets (v3.1.0).
+ * Every modal shares unified specular glass cards, champagne-gold hierarchy, drag handle, and crisp controls.
  */
 object OmniSheets {
-
-    private fun styledBtn(
-        ctx: Context,
-        title: String,
-        bgHex: String,
-        fgHex: String = "#FFFFFF",
-        topMarginPx: Int = 14
-    ): AppCompatButton = AppCompatButton(ctx).apply {
-        text = title
-        textSize = 13.5f
-        isAllCaps = false
-        setTextColor(Color.parseColor(fgHex))
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor(bgHex))
-            cornerRadius = 24f
-        }
-        setPadding(24, 22, 24, 22)
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = topMarginPx }
-    }
 
     private fun darkSpinnerAdapter(ctx: Context, labels: List<String>): ArrayAdapter<String> {
         return object : ArrayAdapter<String>(ctx, android.R.layout.simple_spinner_item, labels) {
@@ -78,8 +55,8 @@ object OmniSheets {
                 val tv = (convertView as? TextView) ?: TextView(ctx)
                 tv.text = "${getItem(position).orEmpty()}   ▾"
                 tv.textSize = 13.5f
-                tv.setTextColor(Color.parseColor("#F8FAFC"))
-                tv.setPadding(24, 22, 24, 22)
+                tv.setTextColor(DesignTokens.TEXT_PLATINUM)
+                tv.setPadding(DesignTokens.dp(ctx, 14), DesignTokens.dp(ctx, 12), DesignTokens.dp(ctx, 14), DesignTokens.dp(ctx, 12))
                 tv.gravity = Gravity.CENTER_VERTICAL
                 return tv
             }
@@ -88,9 +65,9 @@ object OmniSheets {
                 val tv = (convertView as? TextView) ?: TextView(ctx)
                 tv.text = getItem(position).orEmpty()
                 tv.textSize = 13.5f
-                tv.setTextColor(Color.parseColor("#F8FAFC"))
-                tv.setBackgroundColor(Color.parseColor("#111B33"))
-                tv.setPadding(32, 26, 32, 26)
+                tv.setTextColor(DesignTokens.TEXT_PLATINUM)
+                tv.setBackgroundColor(DesignTokens.SURFACE_GLASS)
+                tv.setPadding(DesignTokens.dp(ctx, 16), DesignTokens.dp(ctx, 13), DesignTokens.dp(ctx, 16), DesignTokens.dp(ctx, 13))
                 tv.gravity = Gravity.CENTER_VERTICAL
                 return tv
             }
@@ -99,10 +76,12 @@ object OmniSheets {
 
     private fun makeSheetContainer(ctx: Context): Pair<ScrollView, LinearLayout> {
         val scroll = ScrollView(ctx)
+        val padH = DesignTokens.dp(ctx, 20)
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 36, 40, 56)
+            setPadding(padH, DesignTokens.dp(ctx, 14), padH, DesignTokens.dp(ctx, 30))
         }
+        box.addView(DesignTokens.sheetDragHandle(ctx))
         scroll.addView(box)
         return scroll to box
     }
@@ -115,37 +94,78 @@ object OmniSheets {
     ) {
         val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val (scroll, box) = makeSheetContainer(activity)
-        box.addView(TextView(activity).apply {
-            text = "选择 Live 实时模型"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 20)
-        })
+        box.addView(DesignTokens.sheetEyebrow(activity, "MODEL GATEWAY · 6 PROVIDERS"))
+        box.addView(DesignTokens.sheetTitle(activity, "选择实时多模态引擎"))
+        box.addView(DesignTokens.sheetSubtitle(activity, "全协议原生直连，支持 MOSS-Live / OpenAI / Gemini / 豆包 / 通义千问 / 自定义接入。"))
 
         for (spec in ProviderCatalog.specs) {
             val cfg = configStore.getSettings(spec.id)
             val isActive = spec.id == configStore.activeProviderId
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(if (isActive) "#152642" else "#121B30"))
-                    cornerRadius = 28f
-                    setStroke(if (isActive) 3 else 1, if (isActive) spec.accentHex else Color.parseColor("#28354E"))
-                }
-                setPadding(32, 26, 32, 26)
+                background = DesignTokens.glassCard(
+                    ctx = activity,
+                    radiusDp = 18f,
+                    strokeColor = if (isActive) DesignTokens.BORDER_GOLD else DesignTokens.BORDER_HAIRLINE,
+                    strokeWidthDp = if (isActive) 1.5f else 1f,
+                    topColor = if (isActive) 0xEB151E34.toInt() else 0xEB0E1525.toInt(),
+                    bottomColor = 0xF2080C17.toInt()
+                )
+                setPadding(
+                    DesignTokens.dp(activity, 16),
+                    DesignTokens.dp(activity, 14),
+                    DesignTokens.dp(activity, 16),
+                    DesignTokens.dp(activity, 14)
+                )
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 18 }
+                ).apply { bottomMargin = DesignTokens.dp(activity, 10) }
             }
-            val statusTag = if (cfg.isConfigured()) "已配置 · 直连" else "待填 Key"
-            card.addView(TextView(activity).apply {
-                text = "${spec.name}   [$statusTag]"
-                textSize = 15.5f
-                setTextColor(if (isActive) Color.parseColor("#38BDF8") else Color.WHITE)
+
+            val topRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(DesignTokens.dp(activity, 9), DesignTokens.dp(activity, 9)).apply {
+                    marginEnd = DesignTokens.dp(activity, 9)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(spec.accentHex)
+                }
             })
+            topRow.addView(TextView(activity).apply {
+                text = spec.name
+                textSize = 15.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (isActive) DesignTokens.GOLD_CHAMPAGNE else DesignTokens.TEXT_PLATINUM)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val configured = cfg.isConfigured()
+            topRow.addView(TextView(activity).apply {
+                text = if (configured) "已就绪" else "待配置"
+                textSize = 10.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (configured) DesignTokens.EMERALD else DesignTokens.TEXT_MUTED)
+                background = DesignTokens.glassPill(
+                    activity,
+                    if (configured) DesignTokens.FILL_EMERALD_SOFT else DesignTokens.SURFACE_ELEVATED,
+                    if (configured) DesignTokens.BORDER_ACTIVE_EMERALD else DesignTokens.BORDER_HAIRLINE,
+                    99f
+                )
+                setPadding(
+                    DesignTokens.dp(activity, 9),
+                    DesignTokens.dp(activity, 3),
+                    DesignTokens.dp(activity, 9),
+                    DesignTokens.dp(activity, 3)
+                )
+            })
+            card.addView(topRow)
+
             val caps = buildList {
-                if (spec.supportsVideoStream) add("实时视频")
+                if (spec.supportsVideoStream) add("实时视频流")
                 if (spec.supportsScreenShare) add("屏幕共享")
                 if (spec.supportsPhoneControl) add("手机操控")
                 if (spec.supportsDynamicVoices) add("动态音色")
@@ -154,19 +174,19 @@ object OmniSheets {
                 card.addView(TextView(activity).apply {
                     text = caps
                     textSize = 11f
-                    setTextColor(Color.parseColor("#6EE7B7"))
-                    setPadding(0, 6, 0, 0)
+                    setTextColor(DesignTokens.AURORA_TEAL)
+                    setPadding(DesignTokens.dp(activity, 18), DesignTokens.dp(activity, 5), 0, 0)
                 })
             }
             card.addView(TextView(activity).apply {
                 text = spec.description
                 textSize = 12f
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, 6, 0, 0)
+                setTextColor(DesignTokens.TEXT_MUTED)
+                setPadding(DesignTokens.dp(activity, 18), DesignTokens.dp(activity, 4), 0, 0)
             })
             card.setOnClickListener {
                 if (callState != "idle") {
-                    Toast.makeText(activity, "请先挂断当前通话再切换模型厂商", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "请先挂断当前通话再切换模型引擎", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 configStore.activeProviderId = spec.id
@@ -195,9 +215,11 @@ object OmniSheets {
         fun addLabel(title: String) {
             box.addView(TextView(activity).apply {
                 text = title
-                textSize = 12.5f
-                setTextColor(Color.parseColor("#CBD5E1"))
-                setPadding(0, 18, 0, 6)
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                letterSpacing = 0.04f
+                setTextColor(DesignTokens.TEXT_SILVER)
+                setPadding(DesignTokens.dp(activity, 2), DesignTokens.dp(activity, 14), 0, DesignTokens.dp(activity, 6))
             })
         }
 
@@ -205,10 +227,15 @@ object OmniSheets {
             return EditText(activity).apply {
                 setText(initial)
                 this.hint = hint
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.parseColor("#64748B"))
-                setBackgroundResource(R.drawable.bg_card)
-                setPadding(28, 22, 28, 22)
+                setTextColor(DesignTokens.TEXT_PLATINUM)
+                setHintTextColor(DesignTokens.TEXT_DIM)
+                background = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_INPUT, DesignTokens.BORDER_HAIRLINE, 14f)
+                setPadding(
+                    DesignTokens.dp(activity, 14),
+                    DesignTokens.dp(activity, 12),
+                    DesignTokens.dp(activity, 14),
+                    DesignTokens.dp(activity, 12)
+                )
                 textSize = 13.5f
                 if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 if (multiline) minLines = 3
@@ -220,26 +247,24 @@ object OmniSheets {
             return Spinner(activity).apply {
                 adapter = darkSpinnerAdapter(activity, labels)
                 setSelection(selectedIdx.coerceIn(0, (labels.size - 1).coerceAtLeast(0)))
-                setBackgroundResource(R.drawable.bg_card)
+                background = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_INPUT, DesignTokens.BORDER_HAIRLINE, 14f)
                 setPopupBackgroundDrawable(GradientDrawable().apply {
-                    setColor(Color.parseColor("#111B33"))
-                    cornerRadius = 24f
-                    setStroke(2, Color.parseColor("#334155"))
+                    setColor(DesignTokens.SURFACE_GLASS)
+                    cornerRadius = DesignTokens.dpF(activity, 16f)
+                    setStroke(1, DesignTokens.BORDER_GOLD)
                 })
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                setPadding(8, 2, 8, 2)
+                setPadding(DesignTokens.dp(activity, 4), DesignTokens.dp(activity, 2), DesignTokens.dp(activity, 4), DesignTokens.dp(activity, 2))
                 box.addView(this)
             }
         }
 
-        box.addView(TextView(activity).apply {
-            text = "${spec.name} 配置（零云端留存，仅保存在本机）"
-            textSize = 16.5f
-            setTextColor(Color.WHITE)
-        })
+        box.addView(DesignTokens.sheetEyebrow(activity, "ENGINE CONFIGURATION · LOCAL ONLY"))
+        box.addView(DesignTokens.sheetTitle(activity, "${spec.name} 参数配置"))
+        box.addView(DesignTokens.sheetSubtitle(activity, "密钥与偏好严格加密保存在本机，安装包绝不内置任何 API Key。"))
 
         addLabel(if (providerId == "moss_live") "平台 / API URL" else "WebSocket URL")
         val etUrl = addInput(if (providerId == "moss_live") cur.platformUrl else cur.wsUrl, "https://platform.moss.cn/ 或 wss://...")
@@ -247,7 +272,6 @@ object OmniSheets {
         addLabel("API Key / Access Key")
         val etKey = addInput(cur.apiKey, "sk-...", password = true)
 
-        // Doubao-specific credentials (previously missing in UI!)
         val etAppId = if (providerId == "doubao_realtime") {
             addLabel("火山引擎 App ID (X-Api-App-ID)")
             addInput(cur.appId, "填入火山控制台 App ID")
@@ -261,7 +285,7 @@ object OmniSheets {
             addInput(cur.resourceId, "volc.speech.dialog")
         } else null
 
-        addLabel("模型")
+        addLabel("模型版本")
         val modelChoices = spec.models
         val spModel = addSpinner(
             modelChoices.map { it.second },
@@ -272,7 +296,6 @@ object OmniSheets {
             addInput(cur.model, "glm-realtime / step-1o-audio")
         } else null
 
-        // OpenAI & Custom protocol mode
         val apiModes = listOf("ga" to "GA 正式版协议（推荐）", "beta" to "Beta 兼容协议 (OpenAI-Beta)")
         val spApiMode = if (providerId == "openai_realtime" || providerId == "custom_realtime") {
             addLabel("Realtime 协议版本")
@@ -291,14 +314,13 @@ object OmniSheets {
             addSpinner(sampleRates.map { it.second }, sampleRates.indexOfFirst { it.first == cur.sampleRate }.coerceAtLeast(0))
         } else null
 
-        addLabel("音色")
+        addLabel("默认音色")
         var activeVoices = if (providerId == "moss_live") mossVoices else spec.defaultVoices
         val spVoice = addSpinner(
             activeVoices.map { it.name },
             activeVoices.indexOfFirst { it.id == cur.voiceId }.coerceAtLeast(0)
         )
 
-        // MOSS-Live advanced settings (previously hidden!)
         val etPersona = if (providerId == "moss_live") {
             addLabel("助手称呼 / 人设名")
             addInput(cur.personaName, "MOSS")
@@ -369,31 +391,37 @@ object OmniSheets {
             }
         }
 
-        // One-tap Connection Test result box
         val tvTestStatus = TextView(activity).apply {
             textSize = 12.5f
-            setPadding(24, 18, 24, 18)
-            setBackgroundResource(R.drawable.bg_card)
+            setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11))
+            background = DesignTokens.glassCard(activity, 14f)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 18 }
+            ).apply { topMargin = DesignTokens.dp(activity, 14) }
         }
         box.addView(tvTestStatus)
 
-        val btnTest = styledBtn(activity, "⚡ 一键测试连通性", "#1E293B", "#7DD3FC", 20)
+        val btnTest = DesignTokens.actionButton(
+            ctx = activity,
+            title = "一键测试连通性与延迟",
+            bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_ELEVATED, DesignTokens.BORDER_GOLD, 15f),
+            textColor = DesignTokens.GOLD_CHAMPAGNE,
+            bold = true,
+            topMarginDp = 16
+        )
         btnTest.setOnClickListener {
             val draft = buildDraft()
             tvTestStatus.visibility = View.VISIBLE
-            tvTestStatus.setTextColor(Color.parseColor("#CBD5E1"))
-            tvTestStatus.text = "正在测试 ${spec.name} 连通性..."
+            tvTestStatus.setTextColor(DesignTokens.TEXT_SILVER)
+            tvTestStatus.text = "正在探测 ${spec.name} 实时链路..."
             btnTest.isEnabled = false
             activity.lifecycleScope.launch(Dispatchers.IO) {
                 val res = ConnectionTester.test(draft)
                 withContext(Dispatchers.Main) {
                     btnTest.isEnabled = true
-                    tvTestStatus.setTextColor(Color.parseColor(if (res.ok) "#6EE7B7" else "#FDA4AF"))
+                    tvTestStatus.setTextColor(if (res.ok) DesignTokens.EMERALD else DesignTokens.CRIMSON)
                     tvTestStatus.text = if (res.ok) "✓ ${res.summary}" else "✕ ${res.summary}"
                     if (res.ok && res.voices != null && providerId == "moss_live") {
                         activeVoices = res.voices
@@ -407,7 +435,14 @@ object OmniSheets {
         }
         box.addView(btnTest)
 
-        val btnSave = styledBtn(activity, "保存配置", "#38BDF8", "#070911", 14)
+        val btnSave = DesignTokens.actionButton(
+            ctx = activity,
+            title = "保存引擎配置",
+            bg = DesignTokens.primaryCtaDrawable(activity),
+            textColor = DesignTokens.BG_OBSIDIAN,
+            bold = true,
+            topMarginDp = 10
+        )
         btnSave.setOnClickListener {
             val updated = buildDraft()
             val voiceChanged = updated.voiceId != cur.voiceId
@@ -430,28 +465,26 @@ object OmniSheets {
     ) {
         val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val (scroll, box) = makeSheetContainer(activity)
-        box.addView(TextView(activity).apply {
-            text = "通话中实时切换音色"
-            textSize = 17.5f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 16)
-        })
+        box.addView(DesignTokens.sheetEyebrow(activity, "VOICE STUDIO · LIVE SWITCH"))
+        box.addView(DesignTokens.sheetTitle(activity, "实时切换声线音色"))
         if (providerId != "moss_live") {
-            box.addView(TextView(activity).apply {
-                text = "当前厂商音色将在下次连接生效（MOSS-Live 支持通话中秒切音色）。"
-                textSize = 12f
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, 0, 0, 16)
-            })
+            box.addView(DesignTokens.sheetSubtitle(activity, "当前厂商音色将在下次建立连接时生效（MOSS-Live 支持通话中无感秒切）。"))
+        } else {
+            box.addView(DesignTokens.sheetSubtitle(activity, "已同步 ${voices.size} 个可用音色，点击即刻无感切换。"))
         }
         for (v in voices) {
             val selected = v.id == currentVoiceId
-            val btn = styledBtn(
-                activity,
-                if (selected) "● ${v.name}（当前）" else v.name,
-                if (selected) "#0E7490" else "#162038",
-                if (selected) "#FFFFFF" else "#E2E8F0",
-                10
+            val btn = DesignTokens.actionButton(
+                ctx = activity,
+                title = if (selected) "●  ${v.name}  （当前使用）" else v.name,
+                bg = if (selected) {
+                    DesignTokens.secondaryBtnDrawable(activity, DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, 15f)
+                } else {
+                    DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_GLASS, DesignTokens.BORDER_HAIRLINE, 15f)
+                },
+                textColor = if (selected) DesignTokens.GOLD_CHAMPAGNE else DesignTokens.TEXT_PLATINUM,
+                bold = selected,
+                topMarginDp = 8
             )
             btn.setOnClickListener {
                 onVoicePicked(v)
@@ -472,41 +505,42 @@ object OmniSheets {
         val (scroll, box) = makeSheetContainer(activity)
         val df = SimpleDateFormat("MM-dd HH:mm", Locale.US)
 
+        box.addView(DesignTokens.sheetEyebrow(activity, "SESSION ARCHIVE"))
         val headerRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        headerRow.addView(TextView(activity).apply {
-            text = "会话历史归档"
-            textSize = 18f
-            setTextColor(Color.WHITE)
+        headerRow.addView(DesignTokens.sheetTitle(activity, "会话历史归档").apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val btnClearAll = AppCompatButton(activity).apply {
-            text = "清空全部"
-            textSize = 12f
+            text = "清空"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
             isAllCaps = false
-            setTextColor(Color.parseColor("#FDA4AF"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#3F1D2E"))
-                cornerRadius = 20f
-            }
-            setPadding(20, 10, 20, 10)
+            stateListAnimator = null
+            setTextColor(DesignTokens.CRIMSON)
+            background = DesignTokens.glassPill(activity, DesignTokens.FILL_CRIMSON_SOFT, 0x44FB7185, 14f)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 6))
         }
         headerRow.addView(btnClearAll)
         box.addView(headerRow)
 
         val etSearch = EditText(activity).apply {
-            hint = "搜索历史对话或操控关键词..."
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(28, 20, 28, 20)
+            hint = "搜索历史对话或操控记录..."
+            setTextColor(DesignTokens.TEXT_PLATINUM)
+            setHintTextColor(DesignTokens.TEXT_DIM)
+            background = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_INPUT, DesignTokens.BORDER_HAIRLINE, 14f)
+            setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11))
             textSize = 13.5f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 16; bottomMargin = 16 }
+            ).apply {
+                topMargin = DesignTokens.dp(activity, 14)
+                bottomMargin = DesignTokens.dp(activity, 14)
+            }
         }
         box.addView(etSearch)
 
@@ -518,68 +552,69 @@ object OmniSheets {
             val sessions = historyStore.search(query)
             if (sessions.isEmpty()) {
                 listBox.addView(TextView(activity).apply {
-                    text = if (query.isBlank()) "暂无历史会话。通话结束后会自动保存在本机。" else "未找到包含「$query」的历史会话。"
+                    text = if (query.isBlank()) "暂无历史会话。通话结束后将自动归档至本机。" else "未找到包含「$query」的会话。"
                     textSize = 13f
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setPadding(12, 24, 12, 24)
+                    setTextColor(DesignTokens.TEXT_MUTED)
+                    setPadding(DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 20), DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 20))
                 })
                 return
             }
             for (s in sessions) {
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(R.drawable.bg_card)
-                    setPadding(28, 22, 28, 20)
+                    background = DesignTokens.glassCard(activity, 16f)
+                    setPadding(DesignTokens.dp(activity, 15), DesignTokens.dp(activity, 13), DesignTokens.dp(activity, 15), DesignTokens.dp(activity, 12))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = 16 }
+                    ).apply { bottomMargin = DesignTokens.dp(activity, 10) }
                 }
                 card.addView(TextView(activity).apply {
                     text = s.previewTitle
                     textSize = 14.5f
-                    setTextColor(Color.WHITE)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(DesignTokens.TEXT_PLATINUM)
                 })
                 val mm = s.durationSec / 60
                 val ss = s.durationSec % 60
                 val actCount = s.messages.count { it.role == "action" }
                 card.addView(TextView(activity).apply {
-                    text = "${df.format(Date(s.startedAtMs))} · ${s.providerName} · ${"%02d:%02d".format(mm, ss)} · ${s.messages.size} 条消息" +
+                    text = "${df.format(Date(s.startedAtMs))} · ${s.providerName} · ${"%02d:%02d".format(mm, ss)} · ${s.messages.size} 条" +
                         if (actCount > 0) "（含 $actCount 步操控）" else ""
                     textSize = 11.5f
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setPadding(0, 6, 0, 12)
+                    setTextColor(DesignTokens.TEXT_MUTED)
+                    setPadding(0, DesignTokens.dp(activity, 5), 0, DesignTokens.dp(activity, 10))
                 })
 
                 val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                fun mkSmall(label: String, bg: String, fg: String, onClick: () -> Unit): AppCompatButton {
+                fun mkSmall(label: String, fill: Int, stroke: Int, fg: Int, onClick: () -> Unit): AppCompatButton {
                     return AppCompatButton(activity).apply {
                         text = label
-                        textSize = 12f
+                        textSize = 11.5f
+                        typeface = Typeface.DEFAULT_BOLD
                         isAllCaps = false
-                        setTextColor(Color.parseColor(fg))
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor(bg))
-                            cornerRadius = 18f
-                        }
-                        setPadding(16, 10, 16, 10)
+                        stateListAnimator = null
+                        setTextColor(fg)
+                        background = DesignTokens.glassPill(activity, fill, stroke, 12f)
+                        minHeight = 0; minimumHeight = 0
+                        setPadding(DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 8))
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            marginEnd = 10
+                            marginEnd = DesignTokens.dp(activity, 7)
                         }
                         setOnClickListener { onClick() }
                     }
                 }
-                btnRow.addView(mkSmall("回看", "#0E7490", "#FFFFFF") {
+                btnRow.addView(mkSmall("回看对话", DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, DesignTokens.GOLD_CHAMPAGNE) {
                     dialog.dismiss()
                     onReplaySession(s)
                 })
-                btnRow.addView(mkSmall("复制 Markdown", "#1E293B", "#7DD3FC") {
+                btnRow.addView(mkSmall("复制 MD", DesignTokens.SURFACE_ELEVATED, DesignTokens.BORDER_HAIRLINE, DesignTokens.TEXT_SILVER) {
                     val md = ConversationHistoryStore.exportAsMarkdown(s)
                     val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("OmniLiveSession", md))
                     Toast.makeText(activity, "已复制会话 Markdown", Toast.LENGTH_SHORT).show()
                 })
-                btnRow.addView(mkSmall("删除", "#3F1D2E", "#FDA4AF") {
+                btnRow.addView(mkSmall("删除", DesignTokens.FILL_CRIMSON_SOFT, 0x44FB7185, DesignTokens.CRIMSON) {
                     historyStore.deleteSession(s.id)
                     renderList(etSearch.text.toString())
                 })
@@ -614,54 +649,58 @@ object OmniSheets {
     ) {
         val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val (scroll, box) = makeSheetContainer(activity)
-        box.addView(TextView(activity).apply {
-            text = if (editing == null) "新建快捷场景卡" else "编辑快捷场景卡"
-            textSize = 17.5f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 12)
-        })
+        box.addView(DesignTokens.sheetEyebrow(activity, "QUICK SCENE BUILDER"))
+        box.addView(DesignTokens.sheetTitle(activity, if (editing == null) "新建快捷场景卡" else "编辑快捷场景卡"))
+        box.addView(DesignTokens.sheetSubtitle(activity, "打造专属一键直达工作流，自动匹配矢量徽标与视觉动效。"))
 
         fun addField(label: String, initial: String, hint: String, multi: Boolean = false): EditText {
             box.addView(TextView(activity).apply {
                 text = label
-                textSize = 12.5f
-                setTextColor(Color.parseColor("#CBD5E1"))
-                setPadding(0, 14, 0, 6)
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(DesignTokens.TEXT_SILVER)
+                setPadding(DesignTokens.dp(activity, 2), DesignTokens.dp(activity, 12), 0, DesignTokens.dp(activity, 6))
             })
             return EditText(activity).apply {
                 setText(initial)
                 this.hint = hint
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.parseColor("#64748B"))
-                setBackgroundResource(R.drawable.bg_card)
-                setPadding(24, 20, 24, 20)
+                setTextColor(DesignTokens.TEXT_PLATINUM)
+                setHintTextColor(DesignTokens.TEXT_DIM)
+                background = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_INPUT, DesignTokens.BORDER_HAIRLINE, 14f)
+                setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11))
                 textSize = 13.5f
                 if (multi) minLines = 3
                 box.addView(this)
             }
         }
 
-        val etEmoji = addField("图标 Emoji", editing?.emoji ?: "⚡", "例如 ⚡ / 💬 / 🗺️ / 🎵")
-        val etTitle = addField("标题", editing?.title ?: "", "例如：微信查未读 / 导航回家")
-        val etSubtitle = addField("副标题说明", editing?.subtitle ?: "", "例如：一键自动查看并摘要未读消息")
+        val etTitle = addField("场景标题", editing?.title ?: "", "例如：微信查未读 / 每日日程播报")
+        val etSubtitle = addField("副标题说明", editing?.subtitle ?: "", "例如：一键自动查看并语音总结重点")
         val etPrompt = addField(
-            "一键派发给 AI 的指令内容",
+            "派发给 AI 的指令内容",
             editing?.promptText ?: "",
-            "例如：帮我打开微信，看看有没有未读消息并念给我听。",
+            "例如：帮我打开微信，看看有没有未读消息并简短念给我听。",
             multi = true
         )
 
-        val btnSave = styledBtn(activity, "保存快捷场景", "#38BDF8", "#070911", 24)
+        val btnSave = DesignTokens.actionButton(
+            ctx = activity,
+            title = "保存快捷场景",
+            bg = DesignTokens.primaryCtaDrawable(activity),
+            textColor = DesignTokens.BG_OBSIDIAN,
+            bold = true,
+            topMarginDp = 18
+        )
         btnSave.setOnClickListener {
             val title = etTitle.text.toString().trim()
             val prompt = etPrompt.text.toString().trim()
             if (title.isEmpty()) {
-                Toast.makeText(activity, "请填写标题", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "请填写场景标题", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val preset = QuickPreset(
                 id = editing?.id ?: "custom_${UUID.randomUUID().toString().take(8)}",
-                emoji = etEmoji.text.toString().trim().ifEmpty { "⚡" },
+                emoji = editing?.emoji ?: "✦",
                 title = title,
                 subtitle = etSubtitle.text.toString().trim().ifEmpty { prompt.take(20) },
                 actionType = editing?.actionType?.takeIf { editing.builtIn && it != "prompt" } ?: "prompt",
@@ -676,24 +715,38 @@ object OmniSheets {
         box.addView(btnSave)
 
         if (editing != null) {
-            val btnDel = styledBtn(activity, "删除此卡片", "#3F1D2E", "#FDA4AF", 12)
-            btnDel.setOnClickListener {
-                presetStore.deletePreset(editing.id)
-                onUpdated()
-                dialog.dismiss()
-                Toast.makeText(activity, "已删除卡片", Toast.LENGTH_SHORT).show()
-            }
-            box.addView(btnDel)
+            box.addView(DesignTokens.actionButton(
+                ctx = activity,
+                title = "删除此卡片",
+                bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.FILL_CRIMSON_SOFT, 0x44FB7185, 14f),
+                textColor = DesignTokens.CRIMSON,
+                bold = true,
+                topMarginDp = 10
+            ).apply {
+                setOnClickListener {
+                    presetStore.deletePreset(editing.id)
+                    onUpdated()
+                    dialog.dismiss()
+                    Toast.makeText(activity, "已删除卡片", Toast.LENGTH_SHORT).show()
+                }
+            })
         }
 
-        val btnReset = styledBtn(activity, "恢复全部默认场景卡", "#1E293B", "#94A3B8", 12)
-        btnReset.setOnClickListener {
-            presetStore.resetDefaults()
-            onUpdated()
-            dialog.dismiss()
-            Toast.makeText(activity, "已恢复默认场景卡", Toast.LENGTH_SHORT).show()
-        }
-        box.addView(btnReset)
+        box.addView(DesignTokens.actionButton(
+            ctx = activity,
+            title = "恢复默认场景卡",
+            bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_ELEVATED, DesignTokens.BORDER_HAIRLINE, 14f),
+            textColor = DesignTokens.TEXT_MUTED,
+            bold = false,
+            topMarginDp = 10
+        ).apply {
+            setOnClickListener {
+                presetStore.resetDefaults()
+                onUpdated()
+                dialog.dismiss()
+                Toast.makeText(activity, "已恢复默认场景卡", Toast.LENGTH_SHORT).show()
+            }
+        })
 
         dialog.setContentView(scroll)
         dialog.show()
@@ -710,26 +763,51 @@ object OmniSheets {
         val (scroll, box) = makeSheetContainer(activity)
         val a11yOk = OmniAccessibilityService.isConnected()
 
-        box.addView(TextView(activity).apply {
-            text = "手机操控 & 安全护栏中心 (v3.0)"
-            textSize = 17.5f
-            setTextColor(Color.WHITE)
+        box.addView(DesignTokens.sheetEyebrow(activity, "PHONE AGENT & SAFETY GUARD · v3.1"))
+        box.addView(DesignTokens.sheetTitle(activity, "AI 手机操控与安全中心"))
+
+        val statusCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = DesignTokens.glassCard(
+                ctx = activity,
+                radiusDp = 16f,
+                strokeColor = if (a11yOk) DesignTokens.BORDER_ACTIVE_EMERALD else DesignTokens.BORDER_GOLD,
+                topColor = if (a11yOk) 0xEB0B1F1E.toInt() else 0xEB1D1810.toInt(),
+                bottomColor = 0xF2080C17.toInt()
+            )
+            setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 13), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 13))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = DesignTokens.dp(activity, 12)
+                bottomMargin = DesignTokens.dp(activity, 12)
+            }
+        }
+        statusCard.addView(TextView(activity).apply {
+            text = if (a11yOk) "● 无障碍操控核心已就绪" else "○ 无障碍操控服务尚未开启"
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (a11yOk) DesignTokens.EMERALD else DesignTokens.GOLD_CHAMPAGNE)
         })
-        box.addView(TextView(activity).apply {
-            text = "无障碍操控服务：${if (a11yOk) "✓ 已连接（支持灵动胶囊 / 圈画提问 / AI 屏幕指路 / 3倍狙击 / 滚动查找）" else "✕ 未开启（点击下方前往系统设置开启「OmniLive AI 手机操控服务」）"}"
-            textSize = 12.5f
-            setTextColor(if (a11yOk) Color.parseColor("#6EE7B7") else Color.parseColor("#FDE68A"))
-            setPadding(0, 12, 0, 8)
-        })
-        box.addView(TextView(activity).apply {
-            text = "🛡️ 支付/充值/密码硬护栏 + PasteGuard 剪贴板保护 + 喊「停」急停均已常驻生效。"
+        statusCard.addView(TextView(activity).apply {
+            text = "支付/充值/密码硬护栏 · PasteGuard 剪贴板防污染 · 喊「停」秒级急停 · 3倍狙击坐标精校 均已常驻守护。"
             textSize = 11.5f
-            setTextColor(Color.parseColor("#93C5FD"))
-            setPadding(0, 0, 0, 14)
+            setTextColor(DesignTokens.TEXT_MUTED)
+            setLineSpacing(DesignTokens.dpF(activity, 2f), 1f)
+            setPadding(0, DesignTokens.dp(activity, 5), 0, 0)
         })
+        box.addView(statusCard)
 
         if (onOpenSetupWizard != null) {
-            box.addView(styledBtn(activity, "✨ 打开 4 项环境就绪向导", "#0C4A6E", "#7DD3FC", 4).apply {
+            box.addView(DesignTokens.actionButton(
+                ctx = activity,
+                title = "打开 4 项环境就绪向导",
+                bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, 14f),
+                textColor = DesignTokens.GOLD_CHAMPAGNE,
+                bold = true,
+                topMarginDp = 4
+            ).apply {
                 setOnClickListener {
                     dialog.dismiss()
                     onOpenSetupWizard()
@@ -737,20 +815,22 @@ object OmniSheets {
             })
         }
 
-        box.addView(styledBtn(
-            activity,
-            if (a11yOk) "前往系统无障碍设置" else "一键前往开启无障碍操控权限",
-            "#38BDF8",
-            "#070911",
-            4
+        box.addView(DesignTokens.actionButton(
+            ctx = activity,
+            title = if (a11yOk) "前往系统无障碍设置" else "一键前往开启无障碍操控权限",
+            bg = DesignTokens.primaryCtaDrawable(activity),
+            textColor = DesignTokens.BG_OBSIDIAN,
+            bold = true,
+            topMarginDp = 10
         ).apply { setOnClickListener { phoneController.openAccessibilitySettings() } })
 
-        box.addView(styledBtn(
-            activity,
-            if (configStore.phoneControlEnabled) "当前：允许 AI 语音操控手机（点此暂停）" else "当前：已暂停 AI 操控（点此开启）",
-            "#1E293B",
-            "#FFFFFF",
-            12
+        box.addView(DesignTokens.actionButton(
+            ctx = activity,
+            title = if (configStore.phoneControlEnabled) "AI 语音操控已开启（点击暂停）" else "AI 语音操控已暂停（点击开启）",
+            bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_ELEVATED, DesignTokens.BORDER_HAIRLINE, 14f),
+            textColor = DesignTokens.TEXT_PLATINUM,
+            bold = false,
+            topMarginDp = 10
         ).apply {
             setOnClickListener {
                 configStore.phoneControlEnabled = !configStore.phoneControlEnabled
@@ -761,20 +841,27 @@ object OmniSheets {
         })
 
         box.addView(TextView(activity).apply {
-            text = "安全确认策略"
-            textSize = 13f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(0, 22, 0, 4)
+            text = "SAFETY POLICY · 安全确认策略"
+            textSize = 10.5f
+            letterSpacing = 0.12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(DesignTokens.GOLD_CHAMPAGNE)
+            setPadding(0, DesignTokens.dp(activity, 18), 0, DesignTokens.dp(activity, 4))
         })
-        val modes = listOf("tiered" to "分级确认（推荐）", "confirm_all" to "全部操作需确认", "auto_all" to "全自动免确认（含支付硬护栏）")
+        val modes = listOf("tiered" to "分级确认（推荐 · 高敏拦截）", "confirm_all" to "全部操作均需确认", "auto_all" to "全自动免确认（保留支付硬护栏）")
         for ((key, label) in modes) {
             val active = configStore.safetyMode == key
-            box.addView(styledBtn(
-                activity,
-                if (active) "● $label" else label,
-                if (active) "#0E7490" else "#162038",
-                "#FFFFFF",
-                8
+            box.addView(DesignTokens.actionButton(
+                ctx = activity,
+                title = if (active) "●  $label" else label,
+                bg = if (active) {
+                    DesignTokens.secondaryBtnDrawable(activity, DesignTokens.FILL_EMERALD_SOFT, DesignTokens.BORDER_ACTIVE_EMERALD, 14f)
+                } else {
+                    DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_GLASS, DesignTokens.BORDER_HAIRLINE, 14f)
+                },
+                textColor = if (active) DesignTokens.EMERALD else DesignTokens.TEXT_SILVER,
+                bold = active,
+                topMarginDp = 7
             ).apply {
                 setOnClickListener {
                     configStore.safetyMode = key
@@ -787,32 +874,36 @@ object OmniSheets {
         val logHeader = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 22, 0, 8)
+            setPadding(0, DesignTokens.dp(activity, 18), 0, DesignTokens.dp(activity, 8))
         }
         logHeader.addView(TextView(activity).apply {
-            text = "最近操控审计记录"
-            textSize = 13f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            text = "AUDIT TRAIL · 操控审计日志"
+            textSize = 10.5f
+            letterSpacing = 0.12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(DesignTokens.TEXT_SILVER)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val tvLogs = TextView(activity).apply {
             textSize = 11.5f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(24, 20, 24, 20)
+            typeface = Typeface.MONOSPACE
+            setTextColor(DesignTokens.TEXT_MUTED)
+            background = DesignTokens.glassCard(activity, 14f)
+            setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 12))
         }
         fun refreshLogs() {
             tvLogs.text = synchronized(phoneController.recentActions) {
                 phoneController.recentActions.takeLast(18).reversed().joinToString("\n") {
                     "[${it.status}] ${it.summary} ${it.detail}"
-                }.ifBlank { "暂无操控记录。通话中可直接说「打开设置滚动找关于手机」「打开微信」等。" }
+                }.ifBlank { "暂无操控记录。通话中可直接说「打开设置滚动找关于手机」或「打开白板讲欧拉公式」。" }
             }
         }
         logHeader.addView(TextView(activity).apply {
             text = "清空"
             textSize = 12f
-            setTextColor(Color.parseColor("#FDA4AF"))
-            setPadding(16, 4, 8, 4)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(DesignTokens.CRIMSON)
+            setPadding(DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 4), DesignTokens.dp(activity, 4), DesignTokens.dp(activity, 4))
             setOnClickListener {
                 phoneController.clearActionLogs()
                 refreshLogs()
@@ -832,16 +923,19 @@ object OmniSheets {
     ) {
         val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val (scroll, box) = makeSheetContainer(activity)
-        box.addView(TextView(activity).apply {
-            text = "实时协议与连接日志"
-            textSize = 16.5f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 12)
-        })
+        box.addView(DesignTokens.sheetEyebrow(activity, "PROTOCOL TELEMETRY"))
+        box.addView(DesignTokens.sheetTitle(activity, "实时协议与连接日志"))
         val content = synchronized(debugLogs) {
             debugLogs.takeLast(160).joinToString("\n").ifBlank { "暂无日志" }
         }
-        box.addView(styledBtn(activity, "复制全部日志", "#1E293B", "#7DD3FC", 0).apply {
+        box.addView(DesignTokens.actionButton(
+            ctx = activity,
+            title = "复制全部协议日志",
+            bg = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, 14f),
+            textColor = DesignTokens.GOLD_CHAMPAGNE,
+            bold = true,
+            topMarginDp = 12
+        ).apply {
             setOnClickListener {
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("OmniLiveLogs", content))
@@ -851,13 +945,14 @@ object OmniSheets {
         box.addView(TextView(activity).apply {
             text = content
             textSize = 11f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setBackgroundResource(R.drawable.bg_card)
-            setPadding(22, 18, 22, 18)
+            typeface = Typeface.MONOSPACE
+            setTextColor(DesignTokens.TEXT_MUTED)
+            background = DesignTokens.glassCard(activity, 14f)
+            setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 14 }
+            ).apply { topMargin = DesignTokens.dp(activity, 12) }
         })
         dialog.setContentView(scroll)
         dialog.show()

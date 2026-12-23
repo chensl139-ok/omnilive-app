@@ -163,15 +163,76 @@ struct OmniLiveCoreVerify {
         precondition(VoiceIntentParser.matchPromptOption("取消", options: opts) == "__CANCEL__")
         print("[PASS] 15. VoiceIntentParser Emergency Stop & Spoken Option Pick")
 
-        // 16. v3.0.0 Offline Stage Board resource integrity check
+        // 16. v3.1.0 Offline Stage Board resource integrity & Mermaid auto-quoting check
         let stageIndexPath = FileManager.default.currentDirectoryPath + "/Resources/stage-board/index.html"
         let stageKatexPath = FileManager.default.currentDirectoryPath + "/Resources/stage-board/vendor/katex.min.js"
         let stageMermaidPath = FileManager.default.currentDirectoryPath + "/Resources/stage-board/vendor/mermaid.min.js"
         precondition(FileManager.default.fileExists(atPath: stageIndexPath), "Missing Resources/stage-board/index.html")
         precondition(FileManager.default.fileExists(atPath: stageKatexPath), "Missing katex.min.js")
         precondition(FileManager.default.fileExists(atPath: stageMermaidPath), "Missing mermaid.min.js")
-        print("[PASS] 16. Offline Stage Board Resource Bundle Integrity")
+        let stageHtml = (try? String(contentsOfFile: stageIndexPath, encoding: .utf8)) ?? ""
+        precondition(stageHtml.contains("sanitizeMermaidCode"), "Expected Mermaid auto-quoting sanitizer in stage-board/index.html")
+        print("[PASS] 16. Offline Stage Board Bundle & Mermaid Auto-Quoting Integrity")
 
-        print("ALL 16 SWIFT CORE VERIFICATION TESTS PASSED!")
+        // 17. v3.1.0 CallSessionStore UDF lifecycle & preset queueing
+        let session = CallSessionStore()
+        precondition(session.state.isIdle && session.state.orbDimensionPoints == 168)
+        let demoPreset = QuickPreset(id: "p_demo", emoji: "✦", title: "白板讲题", subtitle: "公式", actionType: "prompt", promptText: "打开白板")
+        session.queuePreset(demoPreset)
+        session.beginConnecting(providerId: "moss_live", providerName: "MOSS-Live", model: "moss-live-1.1")
+        precondition(session.state.callPhase == .connecting)
+        let readyRes = session.markSessionReady()
+        precondition(readyRes.isFreshStart && readyRes.queuedPreset?.id == "p_demo" && session.state.isLive)
+        let reconnectRes = session.markSessionReady()
+        precondition(!reconnectRes.isFreshStart && reconnectRes.queuedPreset == nil)
+        print("[PASS] 17. CallSessionStore UDF Lifecycle & Preset Queuing")
+
+        // 18. CallSessionStore Stage Board, Vision & Duration Telemetry
+        session.applyStageBoardShow(title: "傅里叶变换", markdown: "$$F(\\omega)$$", mode: "rich", nowMs: 100)
+        precondition(session.state.stageBoard.isVisible && !session.state.showStageBoardMiniBar)
+        session.applyStageBoardMinimize(true)
+        precondition(session.state.showStageBoardMiniBar)
+        session.setVision(source: .camera, streaming: true)
+        precondition(session.state.orbDimensionPoints == 86)
+        for _ in 0..<65 { session.tickDuration() }
+        precondition(session.state.formattedDuration() == "01:05")
+        session.applyUsageReceipt(audioMs: 65000, videoMs: 12000)
+        precondition(session.state.bannerText.contains("65.0s") && session.state.bannerText.contains("12.0s"))
+        print("[PASS] 18. CallSessionStore Stage Board, Vision & Duration Telemetry")
+
+        // 19. CallSessionStore Voice Safety Loop Routing (confirm / prompt / urgent stop)
+        let confirmRoute = session.routeVoiceSafetyLoop(
+            userText: "允许执行",
+            tryResolveConfirm: { VoiceIntentParser.parseConfirmIntent($0) },
+            tryResolvePrompt: { _ in nil },
+            allowEmergencyStop: true
+        )
+        if case .confirmResolved(let approved, _) = confirmRoute { precondition(approved) } else { preconditionFailure("Expected confirmResolved") }
+
+        let promptRoute = session.routeVoiceSafetyLoop(
+            userText: "选第二个",
+            tryResolveConfirm: { _ in nil },
+            tryResolvePrompt: { VoiceIntentParser.matchPromptOption($0, options: opts) },
+            allowEmergencyStop: true
+        )
+        if case .promptResolved(let choice, _) = promptRoute { precondition(choice == "方案二：飞机") } else { preconditionFailure("Expected promptResolved") }
+
+        let stopRoute = session.routeVoiceSafetyLoop(
+            userText: "停！别动了",
+            tryResolveConfirm: { _ in nil },
+            tryResolvePrompt: { _ in nil },
+            allowEmergencyStop: true
+        )
+        if case .emergencyStop = stopRoute {} else { preconditionFailure("Expected emergencyStop on 停！别动了") }
+        print("[PASS] 19. CallSessionStore Voice Safety Loop Routing")
+
+        // 20. CallSessionStore graceful hangup & local finish
+        session.beginClosing()
+        precondition(session.state.callPhase == .closing)
+        session.finishLocally(detail: "通话已结束", hasTranscripts: true)
+        precondition(session.state.isIdle && session.state.showingTranscriptStage && !session.state.stageBoard.isVisible)
+        print("[PASS] 20. CallSessionStore Hangup & Local Finish")
+
+        print("ALL 20 SWIFT CORE VERIFICATION TESTS PASSED!")
     }
 }

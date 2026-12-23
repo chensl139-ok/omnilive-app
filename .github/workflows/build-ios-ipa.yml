@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
@@ -28,5 +28,5 @@ jobs:
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniLive-ios-v3.0.0-unsigned
-          path: OmniLive-ios-v3.0.0-unsigned.ipa
+          name: OmniLive-ios-v3.1.0-unsigned
+          path: OmniLive-ios-v3.1.0-unsigned.ipa

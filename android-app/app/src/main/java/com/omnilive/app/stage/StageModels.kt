@@ -246,7 +246,8 @@ object VoiceIntentParser {
     fun parseEmergencyStopIntent(transcript: String): Boolean {
         val norm = normalize(transcript)
         if (norm.isEmpty() || norm.length > 10) return false
-        return norm in emergencyStopTokens
+        if (norm in emergencyStopTokens) return true
+        return norm.length <= 6 && emergencyStopTokens.any { it.length >= 2 && norm.contains(it) }
     }
 
     /**

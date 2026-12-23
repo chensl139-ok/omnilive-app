@@ -14,7 +14,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -23,13 +22,11 @@ import androidx.appcompat.widget.AppCompatButton
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.omnilive.app.R
+import com.omnilive.app.core.DesignTokens
 import org.json.JSONObject
 
 /**
- * Offline Interactive Rich-Media AI Stage Board (Markdown + KaTeX + Mermaid + DOMPurify):
- * - Hosts file:///android_asset/stage-board/index.html strictly offline (zero external network calls)
- * - Supports real-time streaming updates (stage_update_board), fullscreen expand, copy Markdown,
- *   minimize-to-pill, and clean close
+ * Obsidian Titanium Offline Interactive AI Stage Board (Markdown + KaTeX + Mermaid SVG).
  */
 class StageBoardDialog(
     private val activity: AppCompatActivity,
@@ -58,7 +55,7 @@ class StageBoardDialog(
         if (dialog?.isShowing != true) {
             createAndShowDialog(state)
         } else {
-            titleView?.text = state.title.ifBlank { "AI 实时交互白板" }
+            titleView?.text = state.title.ifBlank { "AI 交互白板" }
         }
         pushPayload(payload)
     }
@@ -95,101 +92,112 @@ class StageBoardDialog(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createAndShowDialog(state: StageBoardState) {
         dismissDialogOnly()
-        val density = activity.resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * density).toInt()
         val screenH = activity.resources.displayMetrics.heightPixels
 
         val d = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#070B14"))
-                cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF0C1221.toInt(), 0xFF050811.toInt())
+            ).apply {
+                val r = DesignTokens.dpF(activity, 24f)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(1, DesignTokens.BORDER_HAIRLINE)
             }
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (screenH * 0.72f).toInt())
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (screenH * 0.74f).toInt())
         }
 
-        // Top drag handle bar
-        val handle = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(10)
-                bottomMargin = dp(6)
-            }
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#334155"))
-                cornerRadius = dp(4).toFloat()
-            }
+        val handleWrap = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, DesignTokens.dp(activity, 10), 0, 0)
         }
-        root.addView(handle)
+        handleWrap.addView(DesignTokens.sheetDragHandle(activity).apply {
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = DesignTokens.dp(activity, 8)
+        })
+        root.addView(handleWrap)
 
-        // Toolbar row
+        // Obsidian Titanium Toolbar
         val toolbar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(4), dp(12), dp(8))
+            setPadding(
+                DesignTokens.dp(activity, 16),
+                DesignTokens.dp(activity, 2),
+                DesignTokens.dp(activity, 14),
+                DesignTokens.dp(activity, 10)
+            )
         }
         val tvTitle = TextView(activity).apply {
-            text = state.title.ifBlank { "AI 实时交互白板" }
-            textSize = 15f
+            text = state.title.ifBlank { "AI 交互白板" }
+            textSize = 15.5f
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
-            setTextColor(Color.WHITE)
+            setTextColor(DesignTokens.TEXT_PLATINUM)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleView = tvTitle
         toolbar.addView(tvTitle)
 
-        fun makeActionBtn(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): AppCompatButton {
+        fun makeActionBtn(label: String, fill: Int, stroke: Int, fg: Int, onClick: () -> Unit): AppCompatButton {
             return AppCompatButton(activity).apply {
                 text = label
-                textSize = 11.5f
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
                 isAllCaps = false
-                setTextColor(Color.parseColor(fgHex))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(bgHex))
-                    cornerRadius = dp(14).toFloat()
-                }
+                stateListAnimator = null
+                setTextColor(fg)
+                background = DesignTokens.glassPill(activity, fill, stroke, 14f)
                 minWidth = 0
                 minimumWidth = 0
                 minHeight = 0
                 minimumHeight = 0
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setPadding(
+                    DesignTokens.dp(activity, 10),
+                    DesignTokens.dp(activity, 6),
+                    DesignTokens.dp(activity, 10),
+                    DesignTokens.dp(activity, 6)
+                )
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(6) }
+                ).apply { marginStart = DesignTokens.dp(activity, 6) }
                 setOnClickListener { onClick() }
             }
         }
 
-        val btnExpand = makeActionBtn("全屏", "#1E293B", "#BAE6FD") {
+        toolbar.addView(makeActionBtn("全屏", DesignTokens.SURFACE_ELEVATED, DesignTokens.BORDER_HAIRLINE, DesignTokens.TEXT_SILVER) {
             expandedFull = !expandedFull
-            val targetH = if (expandedFull) (screenH * 0.92f).toInt() else (screenH * 0.72f).toInt()
+            val targetH = if (expandedFull) (screenH * 0.92f).toInt() else (screenH * 0.74f).toInt()
             root.layoutParams = root.layoutParams.apply { height = targetH }
             root.requestLayout()
             d.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        }
-        toolbar.addView(btnExpand)
+        })
 
-        toolbar.addView(makeActionBtn("复制 MD", "#1E293B", "#6EE7B7") {
+        toolbar.addView(makeActionBtn("复制", DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, DesignTokens.GOLD_CHAMPAGNE) {
             copyToClipboard(lastState.markdown)
         })
 
-        toolbar.addView(makeActionBtn("收起", "#1E293B", "#FDE68A") {
+        toolbar.addView(makeActionBtn("收起", DesignTokens.SURFACE_ELEVATED, DesignTokens.BORDER_HAIRLINE, DesignTokens.SAPPHIRE) {
             lastState = lastState.withMinimized(true)
             dismissDialogOnly()
             onMinimized()
         })
 
-        toolbar.addView(makeActionBtn("关闭", "#3F1D2E", "#FDA4AF") {
+        toolbar.addView(makeActionBtn("关闭", DesignTokens.FILL_CRIMSON_SOFT, 0x44FB7185, DesignTokens.CRIMSON) {
             close()
         })
         root.addView(toolbar)
 
-        // Secure offline WebView
+        // Hairline divider
+        root.addView(android.view.View(activity).apply {
+            setBackgroundColor(DesignTokens.BORDER_SUBTLE)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+        })
+
         val wv = WebView(activity).apply {
-            setBackgroundColor(Color.parseColor("#070B14"))
+            setBackgroundColor(Color.parseColor("#050811"))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -236,7 +244,6 @@ class StageBoardDialog(
 
         d.setContentView(root)
         d.setOnCancelListener {
-            // Swiping down minimizes rather than destroying board content so user can reopen anytime
             if (lastState.hasContent() && lastState.isVisible) {
                 lastState = lastState.withMinimized(true)
                 dismissDialogOnly()

@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_deep">#070911</color>
-    <color name="bg_surface">#0F172A</color>
-    <color name="bg_card">#162038</color>
-    <color name="border_subtle">#28354E</color>
+    <!-- Obsidian Titanium & Liquid Aurora Luxury Palette (v3.1.0) -->
+    <color name="bg_deep">#04060C</color>
+    <color name="bg_surface">#0A0F1C</color>
+    <color name="bg_card">#0D1322</color>
+    <color name="bg_elevated">#121A2D</color>
+    <color name="border_subtle">#1E293B</color>
+    <color name="border_specular">#29FFFFFF</color>
     <color name="text_primary">#F8FAFC</color>
-    <color name="text_secondary">#94A3B8</color>
-    <color name="accent_cyan">#38BDF8</color>
+    <color name="text_secondary">#8C9BB5</color>
+    <color name="text_dim">#5E6E8A</color>
+    <color name="accent_gold">#E5C98B</color>
+    <color name="accent_cyan">#60A5FA</color>
+    <color name="accent_aurora">#2DD4BF</color>
     <color name="accent_indigo">#818CF8</color>
-    <color name="accent_emerald">#10B981</color>
-    <color name="accent_rose">#F43F5E</color>
-    <color name="accent_amber">#F59E0B</color>
+    <color name="accent_emerald">#34D399</color>
+    <color name="accent_rose">#FB7185</color>
+    <color name="accent_amber">#FBBF24</color>
 </resources>

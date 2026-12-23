@@ -35,7 +35,7 @@ public struct TranscriptItem: Identifiable, Equatable {
 public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, NativeAudioDelegate {
     @Published public var callState: String = "idle" // idle | connecting | live | closing
     @Published public var orbState: String = "idle"
-    @Published public var statusText: String = "准备就绪 · 轻点声纹球或下方绿色通话键"
+    @Published public var statusText: String = "准备就绪 · 轻点极光球或下方通话键"
     @Published public var callDurationSec: Int = 0
     @Published public var transcripts: [TranscriptItem] = []
     @Published public var debugLogs: [String] = []
@@ -49,6 +49,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     @Published public var showLassoSheet: Bool = false
     @Published public var lassoInitialImage: UIImage? = nil
 
+    public let sessionStore = CallSessionStore()
     public let configStore = AppConfigStore()
     public let historyStore = SessionHistoryStore()
     public let presetStore = QuickPresetStore()
@@ -79,17 +80,20 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         phoneController.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         phoneController.onStageBoardShow = { [weak self] title, md, mode in
             guard let self = self else { return }
-            self.stageBoard = self.stageBoard.showing(title: title, markdown: md, mode: mode)
+            self.sessionStore.applyStageBoardShow(title: title, markdown: md, mode: mode)
+            self.stageBoard = self.sessionStore.state.stageBoard
             self.showStageBoardSheet = true
         }
         phoneController.onStageBoardUpdate = { [weak self] title, md, append in
             guard let self = self else { return }
-            self.stageBoard = self.stageBoard.updating(title: title, markdown: md, append: append)
+            self.sessionStore.applyStageBoardUpdate(title: title, markdown: md, append: append)
+            self.stageBoard = self.sessionStore.state.stageBoard
             self.showStageBoardSheet = true
         }
         phoneController.onStageBoardClose = { [weak self] in
             guard let self = self else { return }
-            self.stageBoard = self.stageBoard.closed()
+            self.sessionStore.applyStageBoardClose()
+            self.stageBoard = self.sessionStore.state.stageBoard
             self.showStageBoardSheet = false
         }
 
@@ -434,7 +438,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         pendingPreset = nil
         stopMedia()
         showingTranscriptStage = !transcripts.isEmpty
-        statusText = detail.isEmpty ? "准备就绪 · 轻点声纹球或下方绿色通话键" : detail
+        statusText = detail.isEmpty ? "准备就绪 · 轻点极光球或下方通话键" : detail
     }
 
     public func toggleMic() {
@@ -571,10 +575,20 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         Task { @MainActor in
             if text.isEmpty && !final { return }
             if role == "user" && final && !text.isEmpty {
-                if let decision = self.phoneController.tryResolveConfirmationByVoice(text) {
-                    self.showToast(decision ? "🎙️ 已口头允许执行" : "🎙️ 已口头拒绝操作")
-                } else if let picked = self.phoneController.tryResolveStagePromptByVoice(text) {
-                    self.showToast(picked == "__CANCEL__" ? "🎙️ 已口头取消卡片" : "🎙️ 已口头选择：\(picked)")
+                let routeRes = self.sessionStore.routeVoiceSafetyLoop(
+                    userText: text,
+                    tryResolveConfirm: { self.phoneController.tryResolveConfirmationByVoice($0) },
+                    tryResolvePrompt: { self.phoneController.tryResolveStagePromptByVoice($0) },
+                    allowEmergencyStop: self.configStore.phoneControlEnabled
+                )
+                switch routeRes {
+                case .confirmResolved(_, let toast), .promptResolved(_, let toast):
+                    self.showToast(toast)
+                case .emergencyStop(let toast):
+                    self.emergencyStop()
+                    self.showToast(toast)
+                case .none:
+                    break
                 }
             }
             self.showingTranscriptStage = true

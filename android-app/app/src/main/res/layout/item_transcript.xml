@@ -10,35 +10,37 @@
         android:id="@+id/msgBubble"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:maxWidth="316dp"
-        android:orientation="vertical"
         android:background="@drawable/bg_bubble_ai"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="10dp">
+        android:maxWidth="318dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="15dp"
+        android:paddingVertical="11dp">
 
         <TextView
             android:id="@+id/msgRole"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:letterSpacing="0.06"
             android:textColor="@color/text_secondary"
-            android:textSize="10.5sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="3dp" />
+            android:textSize="10sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/msgBody"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:lineSpacingExtra="3.5dp"
             android:textColor="@color/text_primary"
-            android:textSize="14.5sp"
-            android:lineSpacingExtra="3dp" />
+            android:textSize="14.5sp" />
 
         <TextView
             android:id="@+id/msgDetail"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="#94A3B8"
+            android:layout_marginTop="5dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/text_secondary"
             android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>

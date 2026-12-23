@@ -187,7 +187,8 @@ public enum VoiceIntentParser {
     public static func parseEmergencyStopIntent(_ transcript: String) -> Bool {
         let norm = normalize(transcript)
         guard !norm.isEmpty, norm.count <= 10 else { return false }
-        return stopTokens.contains(norm)
+        if stopTokens.contains(norm) { return true }
+        return norm.count <= 6 && stopTokens.contains(where: { $0.count >= 2 && norm.contains($0) })
     }
 
     public static func matchPromptOption(_ transcript: String, options: [String]) -> String? {

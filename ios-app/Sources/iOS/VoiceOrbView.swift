@@ -2,6 +2,7 @@
 import AVKit
 import SwiftUI
 
+/// Obsidian Titanium · Liquid Aurora Plasma Glass Orb 2.0 (v3.1.0).
 public struct VoiceOrbView: View {
     public let state: String
     public let accentColor: Color
@@ -23,31 +24,31 @@ public struct VoiceOrbView: View {
 
     private var subLabel: String {
         switch state {
-        case "idle": return "轻点开始"
+        case "idle": return "轻点通话"
         case "speaking": return "轻点打断"
-        case "ready", "listening": return visionActive ? "实时视觉中" : "直接说话"
-        case "thinking": return "AI 处理中"
+        case "ready", "listening": return visionActive ? "实时视觉" : "直接开口"
+        case "thinking": return "深度推理"
         default: return ""
         }
     }
 
     private var currentEnergy: Double {
         switch state {
-        case "speaking": return Double(max(0.30, outputLevel * 1.22))
-        case "listening": return Double(max(0.22, inputLevel * 1.22))
+        case "speaking": return Double(max(0.28, outputLevel * 1.25))
+        case "listening": return Double(max(0.22, inputLevel * 1.25))
         case "connecting", "thinking": return 0.24
         case "ready": return visionActive ? 0.16 : 0.10
-        default: return 0.06
+        default: return 0.055
         }
     }
 
     private var primaryColor: Color {
         switch state {
-        case "speaking": return Color(red: 0.22, green: 0.74, blue: 0.97)
-        case "listening": return Color(red: 0.20, green: 0.83, blue: 0.60)
-        case "thinking": return Color(red: 0.65, green: 0.55, blue: 0.98)
-        case "connecting": return .orange
-        default: return visionActive ? Color(red: 0.06, green: 0.73, blue: 0.51) : accentColor
+        case "speaking": return OmniTheme.sapphire
+        case "listening": return OmniTheme.emerald
+        case "thinking": return OmniTheme.violet
+        case "connecting": return OmniTheme.goldChampagne
+        default: return visionActive ? OmniTheme.auroraTeal : accentColor
         }
     }
 
@@ -55,54 +56,78 @@ public struct VoiceOrbView: View {
         let cx = Double(size.width) * 0.5
         let cy = Double(size.height) * 0.5
         let minSide = Double(min(size.width, size.height))
-        let baseR = minSide * (0.275 + energy * 0.06)
+        let baseR = minSide * (0.285 + energy * 0.052)
 
-        // 1. Outer ambient aura
-        let auraRadius = baseR * 1.62
-        let auraRect = CGRect(x: cx - auraRadius, y: cy - auraRadius, width: auraRadius * 2.0, height: auraRadius * 2.0)
-        let auraGradient = Gradient(colors: [primary.opacity(0.42), Color.indigo.opacity(0.16), .clear])
+        // 1. Atmospheric obsidian nebula bloom
+        let auraR = baseR * 1.66
+        let auraRect = CGRect(x: cx - auraR, y: cy - auraR, width: auraR * 2, height: auraR * 2)
+        let auraGrad = Gradient(colors: [primary.opacity(0.36), OmniTheme.goldChampagne.opacity(0.12), Color.indigo.opacity(0.10), .clear])
         ctx.fill(
             Path(ellipseIn: auraRect),
-            with: .radialGradient(auraGradient, center: CGPoint(x: cx, y: cy), startRadius: baseR * 0.15, endRadius: auraRadius)
+            with: .radialGradient(auraGrad, center: CGPoint(x: cx, y: cy), startRadius: baseR * 0.12, endRadius: auraR)
         )
 
-        // 2. Acoustic pulse ripples
-        if state == "speaking" || state == "listening" || state == "thinking" || visionActive {
-            for k in 0..<2 {
-                let rawP = (t * 0.45 + Double(k) * 0.5).truncatingRemainder(dividingBy: 1.0)
-                let p = rawP < 0 ? rawP + 1.0 : rawP
-                let rr = baseR * (1.02 + p * 0.50)
-                let rRect = CGRect(x: cx - rr, y: cy - rr, width: rr * 2.0, height: rr * 2.0)
-                ctx.stroke(Path(ellipseIn: rRect), with: .color(primary.opacity((1.0 - p) * 0.55)), lineWidth: max(1.0, 2.8 - p * 1.8))
+        // 2. Machined titanium hairline orbital bezel + 24 precision micro-ticks
+        let bezelR = baseR * 1.24
+        let bezelRect = CGRect(x: cx - bezelR, y: cy - bezelR, width: bezelR * 2, height: bezelR * 2)
+        ctx.stroke(Path(ellipseIn: bezelRect), with: .color(OmniTheme.goldChampagne.opacity(state == "idle" ? 0.22 : 0.34)), lineWidth: 1.0)
+        if minSide >= 120 {
+            let tickCount = 24
+            let baseA = t * 0.16
+            for i in 0..<tickCount {
+                let a = baseA + (Double(i) / Double(tickCount)) * Double.pi * 2.0
+                let major = (i % 6 == 0)
+                let r0 = bezelR - (major ? minSide * 0.016 : minSide * 0.008)
+                let r1 = bezelR + (major ? minSide * 0.016 : minSide * 0.008)
+                var tickPath = Path()
+                tickPath.move(to: CGPoint(x: cx + cos(a) * r0, y: cy + sin(a) * r0))
+                tickPath.addLine(to: CGPoint(x: cx + cos(a) * r1, y: cy + sin(a) * r1))
+                ctx.stroke(tickPath, with: .color(major ? OmniTheme.goldChampagne.opacity(0.55) : Color.white.opacity(0.18)), lineWidth: 1.0)
             }
         }
 
-        // 3. Rotating emerald/cyan Live Vision Halo ring
-        if visionActive {
-            let haloR = baseR * 1.18
-            let hRect = CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2.0, height: haloR * 2.0)
-            let ang = t * 1.4
-            let sx = cx + cos(ang) * haloR
-            let sy = cy + sin(ang) * haloR
-            let ex = cx - cos(ang) * haloR
-            let ey = cy - sin(ang) * haloR
-            let haloGrad = Gradient(colors: [Color(red: 0.06, green: 0.73, blue: 0.51), Color(red: 0.22, green: 0.74, blue: 0.97), Color.indigo.opacity(0.4)])
-            ctx.stroke(Path(ellipseIn: hRect), with: .linearGradient(haloGrad, startPoint: CGPoint(x: sx, y: sy), endPoint: CGPoint(x: ex, y: ey)), lineWidth: 3.0)
+        // 3. Acoustic shockwave ripples
+        if state == "speaking" || state == "listening" || state == "thinking" || visionActive {
+            for k in 0..<2 {
+                let rawP = (t * 0.42 + Double(k) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                let p = rawP < 0 ? rawP + 1.0 : rawP
+                let rr = baseR * (1.03 + p * 0.46)
+                let rRect = CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)
+                ctx.stroke(Path(ellipseIn: rRect), with: .color(primary.opacity((1.0 - p) * 0.52)), lineWidth: max(1.0, 2.6 - p * 1.6))
+            }
         }
 
-        // 4. Organic fluid wave layers
-        let phase = t * (1.8 + energy * 3.4)
-        let amp1 = 3.5 + energy * 12.0
-        let amp2 = 2.2 + energy * 7.0
+        // 4. Rotating Live Vision Bezel
+        if visionActive {
+            let haloR = baseR * 1.18
+            let hRect = CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2, height: haloR * 2)
+            let ang = t * 1.3
+            let haloGrad = Gradient(colors: [OmniTheme.auroraTeal, OmniTheme.sapphire, OmniTheme.goldChampagne.opacity(0.75)])
+            ctx.stroke(
+                Path(ellipseIn: hRect),
+                with: .linearGradient(
+                    haloGrad,
+                    startPoint: CGPoint(x: cx + cos(ang) * haloR, y: cy + sin(ang) * haloR),
+                    endPoint: CGPoint(x: cx - cos(ang) * haloR, y: cy - sin(ang) * haloR)
+                ),
+                lineWidth: 2.8
+            )
+        }
+
+        // 5. Triple counter-rotating harmonic Liquid Aurora plasma membranes
+        let phase = t * (1.6 + energy * 3.2)
+        let amp1 = 2.6 + energy * 11.5
+        let amp2 = 1.8 + energy * 6.5
         let steps = 64
 
         for layer in 0..<3 {
             var path = Path()
             let layerD = Double(layer)
+            let dir = (layer % 2 == 0) ? 1.0 : -1.0
             let freq1 = 3.0 + layerD
-            let phase1 = phase * (1.0 + layerD * 0.3)
-            let phase2 = phase * 0.8
-            let radiusOffset = layerD * 6.8
+            let phase1 = dir * phase * (1.0 + layerD * 0.28)
+            let phase2 = dir * phase * 0.78
+            let radiusOffset = layerD * (minSide * 0.022)
 
             for i in 0...steps {
                 let angle = (Double(i) / Double(steps)) * Double.pi * 2.0
@@ -114,27 +139,58 @@ public struct VoiceOrbView: View {
             }
             path.closeSubpath()
 
-            let opacity: Double = layer == 0 ? 0.84 : (layer == 1 ? 0.44 : 0.26)
-            let ringGradient = Gradient(colors: [primary.opacity(opacity), Color.indigo.opacity(opacity * 0.85)])
+            let grad: Gradient = {
+                switch layer {
+                case 0: return Gradient(colors: [primary.opacity(0.80), Color.indigo.opacity(0.72)])
+                case 1: return Gradient(colors: [(visionActive ? OmniTheme.auroraTeal : OmniTheme.sapphire).opacity(0.45), primary.opacity(0.42)])
+                default: return Gradient(colors: [OmniTheme.goldChampagne.opacity(0.30), OmniTheme.sapphire.opacity(0.30)])
+                }
+            }()
             ctx.fill(
                 path,
                 with: .linearGradient(
-                    ringGradient,
+                    grad,
                     startPoint: CGPoint(x: cx - baseR, y: cy - baseR),
                     endPoint: CGPoint(x: cx + baseR, y: cy + baseR)
                 )
             )
         }
 
-        // 5. Orbiting luminous particles when full-size
-        if minSide >= 130.0 {
-            for i in 0..<5 {
-                let a = t * (0.7 + Double(i) * 0.12) + Double(i) * 1.256
-                let dist = baseR * (1.24 + 0.12 * sin(t * 1.5 + Double(i)))
+        // 6. Refractive obsidian glass core + inner rim + curved top-left specular crescent
+        let coreR = baseR * 0.78
+        let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
+        let coreGrad = Gradient(colors: [Color.white.opacity(0.24), primary.opacity(0.22), Color(hex: 0x060A14).opacity(0.92)])
+        ctx.fill(
+            Path(ellipseIn: coreRect),
+            with: .radialGradient(coreGrad, center: CGPoint(x: cx - coreR * 0.28, y: cy - coreR * 0.30), startRadius: 1, endRadius: coreR * 1.15)
+        )
+        let rimGrad = Gradient(colors: [Color.white.opacity(0.42), OmniTheme.goldChampagne.opacity(0.22), primary.opacity(0.26)])
+        ctx.stroke(
+            Path(ellipseIn: coreRect),
+            with: .linearGradient(rimGrad, startPoint: CGPoint(x: cx - coreR, y: cy - coreR), endPoint: CGPoint(x: cx + coreR, y: cy + coreR)),
+            lineWidth: 1.4
+        )
+
+        var crescent = Path()
+        crescent.addArc(
+            center: CGPoint(x: cx, y: cy),
+            radius: coreR * 0.84,
+            startAngle: .degrees(205),
+            endAngle: .degrees(272),
+            clockwise: false
+        )
+        ctx.stroke(crescent, with: .color(Color.white.opacity(0.48)), style: StrokeStyle(lineWidth: max(1.6, minSide * 0.013), lineCap: .round))
+
+        // 7. Orbiting champagne-gold & aurora glints
+        if minSide >= 125 {
+            for i in 0..<4 {
+                let a = t * (0.45 + Double(i) * 0.1) + Double(i) * 1.57
+                let dist = bezelR + minSide * 0.024 * sin(t * 1.4 + Double(i))
                 let px = cx + cos(a) * dist
                 let py = cy + sin(a) * dist
-                let pr = 2.0 + Double(i % 3) * 0.8
-                ctx.fill(Path(ellipseIn: CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0)), with: .color(primary.opacity(0.75)))
+                let pr = 1.8 + Double(i % 2) * 0.8
+                let c = (i % 2 == 0) ? OmniTheme.goldChampagne : primary
+                ctx.fill(Path(ellipseIn: CGRect(x: px - pr, y: py - pr, width: pr * 2, height: pr * 2)), with: .color(c.opacity(0.78)))
             }
         }
     }
@@ -154,15 +210,16 @@ public struct VoiceOrbView: View {
 
                     VStack(spacing: 3) {
                         Text(label)
-                            .font(.system(size: compact ? 11.5 : 14, weight: .bold))
-                            .tracking(1.6)
-                            .foregroundColor(.white)
-                            .shadow(color: .black.opacity(0.5), radius: 6)
+                            .font(.system(size: compact ? 11.5 : 14.5, weight: .bold))
+                            .tracking(2.2)
+                            .foregroundColor(OmniTheme.textPlatinum)
+                            .shadow(color: .black.opacity(0.6), radius: 6)
 
                         if !compact && !subLabel.isEmpty {
                             Text(subLabel)
                                 .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(Color(hex: 0xBAE6FD).opacity(0.85))
+                                .tracking(0.8)
+                                .foregroundColor(state == "idle" ? OmniTheme.goldChampagne : OmniTheme.textSilver)
                         }
                     }
                 }

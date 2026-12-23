@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -21,11 +22,11 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Mossdive-inspired Dynamic Island floating HUD capsule (TYPE_ACCESSIBILITY_OVERLAY):
- * - Live 4-bar audio level visualizer reacting to real-time mic & AI voice levels
- * - Contextual live status ("聆听中 / 回复中 / 盯屏中 / 白板就绪 / 等待确认")
- * - One-tap actions: ✏️ 圈画 (Cross-App Circle-to-Ask), 清标注 (auto-visible), 静音, 打断, 回App, 急停
- * - Draggable vertically + collapsible into a compact edge pill so it never blocks games/chat
+ * Obsidian Titanium Dynamic Island Floating HUD Capsule (v3.1.0):
+ * - Pure obsidian frosted capsule with 1px champagne-aurora hairline border
+ * - Live 4-bar equalizer reacting to real-time mic & AI speech energy
+ * - Strictly single-line compact action chips (zero 2-line wrap even when all 6 chips are visible!)
+ * - Vertically draggable + collapsible into an edge pill
  */
 class FloatingHudController(private val serviceContext: Context) {
 
@@ -55,7 +56,7 @@ class FloatingHudController(private val serviceContext: Context) {
     fun show(
         message: String,
         micMuted: Boolean,
-        statusDotColor: Int = Color.parseColor("#10B981"),
+        statusDotColor: Int = Color.parseColor("#34D399"),
         hasAnnotations: Boolean = false,
         callbacks: Callbacks
     ) {
@@ -73,24 +74,26 @@ class FloatingHudController(private val serviceContext: Context) {
                 val capsule = LinearLayout(serviceContext).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(11), dp(6), dp(9), dp(6))
-                    background = GradientDrawable().apply {
-                        setColor(Color.argb(238, 9, 14, 28))
+                    setPadding(dp(9), dp(5), dp(7), dp(5))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.argb(246, 14, 20, 36), Color.argb(248, 6, 9, 18))
+                    ).apply {
                         cornerRadius = dp(24).toFloat()
-                        setStroke(dp(1), Color.argb(200, 56, 189, 248))
+                        setStroke(dp(1), Color.argb(145, 229, 201, 139))
                     }
-                    elevation = dp(10).toFloat()
+                    elevation = dp(12).toFloat()
                 }
 
-                // Left handle: Status dot + 4-bar live audio equalizer (tap to collapse/expand, drag vertically)
+                // Left handle: Status gem + 4-bar equalizer + concise label (tap to collapse, drag vertically)
                 val leadBox = LinearLayout(serviceContext).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(2), dp(6), dp(2))
+                    setPadding(0, dp(2), dp(4), dp(2))
                 }
 
                 val dot = View(serviceContext).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
+                    layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(5) }
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(statusDotColor)
@@ -100,53 +103,57 @@ class FloatingHudController(private val serviceContext: Context) {
                 leadBox.addView(dot)
 
                 val bars = HudLevelBarsView(serviceContext).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(15)).apply { marginEnd = dp(6) }
+                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(13)).apply { marginEnd = dp(5) }
                 }
                 levelBarsView = bars
                 leadBox.addView(bars)
 
                 val tvStatus = TextView(serviceContext).apply {
                     text = message
-                    textSize = 11.5f
+                    textSize = 10.5f
+                    isSingleLine = true
                     maxLines = 1
-                    setTextColor(Color.parseColor("#F1F5F9"))
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#F8FAFC"))
                 }
                 statusLabelView = tvStatus
                 leadBox.addView(tvStatus)
                 capsule.addView(leadBox)
 
-                // Collapsible action pills row
+                // Strictly single-line collapsible action chips
                 val row = LinearLayout(serviceContext).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 actionsRow = row
 
-                fun makeChip(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): TextView {
+                fun makeChip(label: String, bgHex: String, fgHex: String, strokeHex: String? = null, onClick: () -> Unit): TextView {
                     return TextView(serviceContext).apply {
                         text = label
-                        textSize = 10.5f
+                        textSize = 10f
+                        isSingleLine = true
+                        maxLines = 1
+                        typeface = Typeface.DEFAULT_BOLD
                         setTextColor(Color.parseColor(fgHex))
-                        setPadding(dp(7), dp(4), dp(7), dp(4))
+                        setPadding(dp(6), dp(4), dp(6), dp(4))
                         background = GradientDrawable().apply {
                             setColor(Color.parseColor(bgHex))
                             cornerRadius = dp(12).toFloat()
+                            if (strokeHex != null) setStroke(1, Color.parseColor(strokeHex))
                         }
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.WRAP_CONTENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { marginStart = dp(4) }
+                        ).apply { marginStart = dp(3) }
                         setOnClickListener { onClick() }
                     }
                 }
 
-                // Circle-to-Ask Lasso button (Mossdive signature!)
-                row.addView(makeChip("✏️圈画", "#0C4A6E", "#7DD3FC") {
+                row.addView(makeChip("圈画", "#11253D", "#7DD3FC", "#3860A5FA") {
                     this.callbacks?.onStartLasso()
                 })
 
-                // Clear AI screen annotations chip (shown automatically when annotations exist)
-                val clearBtn = makeChip("清标注", "#3B2809", "#FDE68A") {
+                val clearBtn = makeChip("清标", "#2A2210", "#E5C98B", "#4DE5C98B") {
                     this.callbacks?.onClearAnnotations()
                 }.apply {
                     visibility = if (hasAnnotations) View.VISIBLE else View.GONE
@@ -154,11 +161,11 @@ class FloatingHudController(private val serviceContext: Context) {
                 clearAnnoBtn = clearBtn
                 row.addView(clearBtn)
 
-                // Mic mute toggle
                 val mic = makeChip(
-                    if (micMuted) "已静音" else "静音",
-                    if (micMuted) "#3F1D2E" else "#1E293B",
-                    if (micMuted) "#FDA4AF" else "#CBD5E1"
+                    if (micMuted) "已静" else "静音",
+                    if (micMuted) "#351524" else "#131C30",
+                    if (micMuted) "#FDA4AF" else "#CBD5E1",
+                    if (micMuted) "#55FB7185" else "#26FFFFFF"
                 ) {
                     val nowMuted = this.callbacks?.onToggleMic() ?: false
                     updateState(micMuted = nowMuted)
@@ -166,21 +173,18 @@ class FloatingHudController(private val serviceContext: Context) {
                 micBtn = mic
                 row.addView(mic)
 
-                // Instant interrupt
-                row.addView(makeChip("打断", "#312E81", "#C7D2FE") {
+                row.addView(makeChip("打断", "#1F1D44", "#C7D2FE", "#44818CF8") {
                     this.callbacks?.onInterrupt()
                 })
 
-                // Return to OmniLive
-                row.addView(makeChip("回App", "#1E293B", "#E2E8F0") {
+                row.addView(makeChip("回App", "#131C30", "#E2E8F0", "#26FFFFFF") {
                     val launch = serviceContext.packageManager.getLaunchIntentForPackage(serviceContext.packageName)?.apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     }
                     if (launch != null) serviceContext.startActivity(launch)
                 })
 
-                // Hard emergency stop
-                row.addView(makeChip("急停", "#E11D48", "#FFFFFF") {
+                row.addView(makeChip("急停", "#BE123C", "#FFFFFF", "#55FDA4AF") {
                     this.callbacks?.onEmergencyStop()
                     hide()
                 })
@@ -200,7 +204,6 @@ class FloatingHudController(private val serviceContext: Context) {
                 }
                 layoutParams = params
 
-                // Drag vertically + tap leadBox to collapse/expand cleanly
                 var startRawY = 0f
                 var startParamY = 0
                 var dragging = false
@@ -263,10 +266,10 @@ class FloatingHudController(private val serviceContext: Context) {
             }
             if (micMuted != null) {
                 micBtn?.apply {
-                    text = if (micMuted) "已静音" else "静音"
+                    text = if (micMuted) "已静" else "静音"
                     setTextColor(Color.parseColor(if (micMuted) "#FDA4AF" else "#CBD5E1"))
                     (background as? GradientDrawable)?.setColor(
-                        Color.parseColor(if (micMuted) "#3F1D2E" else "#1E293B")
+                        Color.parseColor(if (micMuted) "#351524" else "#131C30")
                     )
                 }
             }
@@ -306,12 +309,9 @@ class FloatingHudController(private val serviceContext: Context) {
         }
     }
 
-    /**
-     * Ultra-lightweight 4-bar live audio level indicator for the Dynamic Island capsule.
-     */
     private class HudLevelBarsView(ctx: Context) : View(ctx) {
         private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
+            color = Color.parseColor("#E5C98B")
             style = Paint.Style.FILL
         }
         private val rect = RectF()
@@ -322,7 +322,7 @@ class FloatingHudController(private val serviceContext: Context) {
             val clamped = rawLevel.coerceIn(0.05f, 1f)
             level = level * 0.55f + clamped * 0.45f
             phase += 0.55f
-            barPaint.color = if (isAiSpeaking) Color.parseColor("#34D399") else Color.parseColor("#38BDF8")
+            barPaint.color = if (isAiSpeaking) Color.parseColor("#34D399") else Color.parseColor("#E5C98B")
             invalidate()
         }
 
@@ -332,7 +332,7 @@ class FloatingHudController(private val serviceContext: Context) {
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
             val count = 4
-            val gap = w * 0.12f
+            val gap = w * 0.14f
             val barW = (w - gap * (count - 1)) / count
             val multipliers = floatArrayOf(0.55f, 1.0f, 0.82f, 0.62f)
             for (i in 0 until count) {

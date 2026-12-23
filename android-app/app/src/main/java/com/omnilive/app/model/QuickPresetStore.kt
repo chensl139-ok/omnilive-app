@@ -111,7 +111,7 @@ class QuickPresetStore(private val storageFile: File) {
                 id = "preset_board_demo",
                 emoji = "🧮",
                 title = "AI 白板讲题演示",
-                subtitle = "公式推导 + Mermaid 流程图边画边讲",
+                subtitle = "公式推导与 Mermaid 流程图",
                 actionType = "prompt",
                 promptText = "请调用 stage_show_board 打开交互白板，用清晰的 LaTeX 公式简短讲一下欧拉公式和傅里叶变换的核心思想，并附上一张 Mermaid 流程图，同时用自然口语给我讲一遍。",
                 builtIn = true
@@ -120,7 +120,7 @@ class QuickPresetStore(private val storageFile: File) {
                 id = "preset_lasso",
                 emoji = "✏️",
                 title = "圈画屏幕提问",
-                subtitle = "在任意界面手绘圈出重点，开口即答",
+                subtitle = "任意界面手绘圈选，开口即答",
                 actionType = "lasso",
                 builtIn = true
             ),

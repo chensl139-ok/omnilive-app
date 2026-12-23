@@ -21,11 +21,11 @@ struct ProviderPickerSheet: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Circle().fill(Color(hex: spec.accentHex)).frame(width: 9, height: 9)
-                            Text(spec.name).font(.headline)
+                            Text(spec.name).font(.headline).foregroundColor(OmniTheme.textPlatinum)
                             Spacer()
-                            Text(cfg.isConfigured ? "已配置" : "待填 Key")
-                                .font(.caption)
-                                .foregroundColor(cfg.isConfigured ? .green : .orange)
+                            Text(cfg.isConfigured ? "已就绪" : "待配置")
+                                .font(.caption.bold())
+                                .foregroundColor(cfg.isConfigured ? OmniTheme.emerald : OmniTheme.goldChampagne)
                         }
                         Text(spec.description).font(.caption).foregroundColor(.secondary)
                     }.padding(.vertical, 4)
@@ -129,7 +129,7 @@ struct SettingsSheet: View {
                 }
 
                 Section("连通性测试") {
-                    Button(testing ? "正在测试连通性..." : "⚡ 一键测试连通性") {
+                    Button(testing ? "正在探测延迟..." : "一键测试连通性") {
                         testing = true
                         testStatus = ""
                         Task {
@@ -305,7 +305,7 @@ struct LiveVoicePickerSheet: View {
                         Text(v.name).foregroundColor(.white)
                         Spacer()
                         if v.id == vm.activeSettings.voiceId {
-                            Image(systemName: "checkmark.circle.fill").foregroundColor(Color(hex: 0x38BDF8))
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(OmniTheme.goldChampagne)
                         }
                     }
                 }

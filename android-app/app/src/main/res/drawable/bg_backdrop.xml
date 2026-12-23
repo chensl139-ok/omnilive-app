@@ -1,24 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Pure OLED Obsidian Depth -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
-                android:startColor="#0C1631"
-                android:centerColor="#070B18"
-                android:endColor="#05070F" />
+                android:centerColor="#060A14"
+                android:endColor="#03050A"
+                android:startColor="#0A1020"
+                android:type="linear" />
         </shape>
     </item>
+    <!-- Upper Liquid Sapphire Atmospheric Bloom -->
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:type="radial"
                 android:centerX="0.5"
                 android:centerY="0.16"
-                android:gradientRadius="360dp"
-                android:startColor="#2638BDF8"
-                android:centerColor="#0E6366F1"
-                android:endColor="#00070911" />
+                android:endColor="#0004060C"
+                android:gradientRadius="420dp"
+                android:startColor="#2060A5FA"
+                android:type="radial" />
+        </shape>
+    </item>
+    <!-- Subtle Champagne-Gold Horizon Shimmer -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.82"
+                android:centerY="0.08"
+                android:endColor="#0004060C"
+                android:gradientRadius="260dp"
+                android:startColor="#12E5C98B"
+                android:type="radial" />
         </shape>
     </item>
 </layer-list>

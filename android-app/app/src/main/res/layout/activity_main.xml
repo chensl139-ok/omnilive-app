@@ -19,7 +19,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#44070911" />
+            android:background="#5804060C" />
     </FrameLayout>
 
     <!-- Foreground Main UI -->
@@ -29,33 +29,33 @@
         android:fitsSystemWindows="true"
         android:orientation="vertical">
 
-        <!-- Top Header Bar -->
+        <!-- Luxury Top Header Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="14dp"
             android:paddingTop="10dp"
             android:paddingBottom="6dp">
 
+            <!-- Obsidian Titanium Provider Capsule -->
             <LinearLayout
                 android:id="@+id/btnProviderPicker"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="7dp">
+                android:paddingHorizontal="13dp">
 
                 <View
                     android:id="@+id/providerDot"
-                    android:layout_width="9dp"
-                    android:layout_height="9dp" />
+                    android:layout_width="8dp"
+                    android:layout_height="8dp" />
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -72,7 +72,7 @@
                         android:maxLines="1"
                         android:text="MOSS-Live"
                         android:textColor="@color/text_primary"
-                        android:textSize="13.5sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -80,99 +80,114 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
+                        android:letterSpacing="0.04"
                         android:maxLines="1"
                         android:text="moss-live-1.1"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="10.5sp" />
+                        android:textColor="@color/accent_gold"
+                        android:textSize="9.5sp" />
                 </LinearLayout>
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="▾"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
+                <ImageView
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_chevron_down" />
             </LinearLayout>
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnSetupWizard"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:contentDescription="环境就绪"
+                android:drawableStart="@drawable/ic_shield_check"
+                android:minWidth="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnHistory"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:contentDescription="会话历史"
                 android:drawableStart="@drawable/ic_history"
                 android:minWidth="0dp"
-                android:paddingStart="9dp"
-                android:paddingEnd="9dp" />
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnPhoneControl"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:drawableStart="@drawable/ic_phone_agent"
-                android:drawablePadding="4dp"
+                android:drawablePadding="5dp"
                 android:minWidth="0dp"
-                android:paddingHorizontal="9dp"
+                android:paddingHorizontal="10dp"
                 android:text="操控"
-                android:textColor="#6EE7B7"
-                android:textSize="11.5sp" />
+                android:textColor="@color/accent_emerald"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnDebugLogs"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:contentDescription="实时日志"
                 android:drawableStart="@drawable/ic_logs"
                 android:minWidth="0dp"
-                android:paddingStart="9dp"
-                android:paddingEnd="9dp" />
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnSettings"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:contentDescription="设置"
                 android:drawableStart="@drawable/ic_settings"
                 android:minWidth="0dp"
-                android:paddingStart="9dp"
-                android:paddingEnd="9dp" />
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp" />
         </LinearLayout>
 
-        <!-- Status & Live Telemetry -->
+        <!-- Status & Live Telemetry Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingHorizontal="16dp"
-            android:paddingVertical="3dp">
+            android:paddingTop="4dp"
+            android:paddingBottom="2dp">
 
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_pill"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="5dp"
-                android:text="准备就绪 · 轻点声纹球或下方绿色通话键"
-                android:textColor="#E2E8F0"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="6dp"
+                android:text="准备就绪 · 轻点极光球或下方通话键"
+                android:textColor="@color/text_primary"
                 android:textSize="12sp" />
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="5dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -180,9 +195,10 @@
                     android:id="@+id/tvSubMeta"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="v3.0 灵动胶囊 · 圈画提问 · AI 交互白板 · 精准操控"
+                    android:letterSpacing="0.02"
+                    android:text="Obsidian v3.1 · 灵动胶囊 · 圈画提问 · 交互白板 · 精准操控"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
+                    android:textSize="10.5sp" />
 
                 <TextView
                     android:id="@+id/tvVisionLiveBadge"
@@ -190,17 +206,17 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_vision_pill"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="2dp"
+                    android:paddingHorizontal="9dp"
+                    android:paddingVertical="2.5dp"
                     android:text="● 实时视觉 8fps"
-                    android:textColor="#6EE7B7"
+                    android:textColor="@color/accent_emerald"
                     android:textSize="10.5sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Foreground Camera Controls Bar (Zero overlap with status bar!) -->
+        <!-- Foreground Camera Controls Bar -->
         <LinearLayout
             android:id="@+id/cameraToolbar"
             android:layout_width="match_parent"
@@ -220,10 +236,10 @@
                 android:background="@drawable/bg_vision_pill"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:paddingHorizontal="11dp"
+                android:paddingHorizontal="12dp"
                 android:paddingVertical="6dp"
                 android:text="● 实时视觉流 · 准备中"
-                android:textColor="#6EE7B7"
+                android:textColor="@color/accent_emerald"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -235,7 +251,7 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:minWidth="0dp"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="11dp"
                 android:text="补光"
                 android:textColor="@color/text_primary"
                 android:textSize="11.5sp" />
@@ -248,7 +264,7 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:minWidth="0dp"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="11dp"
                 android:text="翻转"
                 android:textColor="@color/text_primary"
                 android:textSize="11.5sp" />
@@ -261,29 +277,30 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_pill"
                 android:minWidth="0dp"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="11dp"
                 android:text="高清特写"
-                android:textColor="#7DD3FC"
-                android:textSize="11.5sp" />
+                android:textColor="@color/accent_gold"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Reactive Voice & Vision Orb -->
+        <!-- Volumetric Liquid Aurora Plasma Glass Orb -->
         <com.omnilive.app.ui.VoiceOrbView
             android:id="@+id/voiceOrb"
-            android:layout_width="164dp"
-            android:layout_height="164dp"
+            android:layout_width="168dp"
+            android:layout_height="168dp"
             android:layout_gravity="center_horizontal"
             android:layout_marginVertical="2dp"
             android:clickable="true"
             android:focusable="true" />
 
-        <!-- MUTUALLY EXCLUSIVE CENTER STAGE: Launchpad OR Transcript Stream (Zero Overlap!) -->
+        <!-- MUTUALLY EXCLUSIVE CENTER STAGE: Editorial Bento Launchpad OR Transcript Stream -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <!-- Stage A: Customizable Quick-Action Launchpad -->
+            <!-- Stage A: Editorial Obsidian Bento Launchpad -->
             <ScrollView
                 android:id="@+id/launchpadStage"
                 android:layout_width="match_parent"
@@ -291,7 +308,8 @@
                 android:clipToPadding="false"
                 android:paddingHorizontal="14dp"
                 android:paddingTop="4dp"
-                android:paddingBottom="10dp">
+                android:paddingBottom="10dp"
+                android:scrollbars="none">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -301,31 +319,46 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
+                        android:layout_marginBottom="10dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
                         android:paddingHorizontal="4dp">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="快捷场景（长按卡片可编辑）"
-                            android:textColor="#CBD5E1"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:letterSpacing="0.14"
+                                android:text="QUICK SCENES"
+                                android:textColor="@color/accent_gold"
+                                android:textSize="9.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="快捷场景 · 长按卡片可自定义"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
 
                         <androidx.appcompat.widget.AppCompatButton
                             android:id="@+id/btnAddPreset"
                             style="?android:attr/borderlessButtonStyle"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
+                            android:layout_height="30dp"
                             android:background="@drawable/bg_pill"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="10dp"
+                            android:paddingHorizontal="12dp"
                             android:text="+ 自定义"
-                            android:textColor="#7DD3FC"
-                            android:textSize="11sp" />
+                            android:textColor="@color/accent_gold"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -336,7 +369,7 @@
                 </LinearLayout>
             </ScrollView>
 
-            <!-- Stage B: Live Subtitles & Inline AI Action Step Cards -->
+            <!-- Stage B: Live Editorial Subtitles & Inline AI Action Timeline -->
             <LinearLayout
                 android:id="@+id/transcriptStage"
                 android:layout_width="match_parent"
@@ -350,20 +383,20 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="16dp"
-                    android:paddingBottom="4dp"
+                    android:paddingHorizontal="14dp"
+                    android:paddingBottom="6dp"
                     android:visibility="gone">
 
                     <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnBackToLaunchpad"
                         style="?android:attr/borderlessButtonStyle"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
+                        android:layout_height="30dp"
                         android:background="@drawable/bg_pill"
                         android:minWidth="0dp"
-                        android:paddingHorizontal="11dp"
-                        android:text="← 返回快捷场景"
-                        android:textColor="#BAE6FD"
+                        android:paddingHorizontal="12dp"
+                        android:text="← 快捷场景"
+                        android:textColor="@color/text_primary"
                         android:textSize="11sp" />
 
                     <View
@@ -375,13 +408,14 @@
                         android:id="@+id/btnCopyTranscript"
                         style="?android:attr/borderlessButtonStyle"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
+                        android:layout_height="30dp"
                         android:background="@drawable/bg_pill"
                         android:minWidth="0dp"
-                        android:paddingHorizontal="11dp"
-                        android:text="复制对话"
-                        android:textColor="#6EE7B7"
-                        android:textSize="11sp" />
+                        android:paddingHorizontal="12dp"
+                        android:text="复制 Markdown"
+                        android:textColor="@color/accent_gold"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <androidx.recyclerview.widget.RecyclerView
@@ -400,16 +434,16 @@
             android:id="@+id/tvStageBoardMiniBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="16dp"
+            android:layout_marginHorizontal="14dp"
             android:layout_marginBottom="6dp"
             android:background="@drawable/bg_vision_pill"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="7dp"
-            android:text="📋 AI 交互白板已收起（轻点展开查看公式与图表）"
-            android:textColor="#7DD3FC"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="8dp"
+            android:text="AI 交互白板已收起 · 轻点展开查看公式与图表"
+            android:textColor="@color/accent_gold"
             android:textSize="12sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -419,13 +453,13 @@
             android:id="@+id/tvBanner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="16dp"
+            android:layout_marginHorizontal="14dp"
             android:layout_marginBottom="6dp"
             android:background="@drawable/bg_card"
             android:gravity="center"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="7dp"
-            android:textColor="#A7F3D0"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="8dp"
+            android:textColor="@color/accent_emerald"
             android:textSize="12sp"
             android:visibility="gone" />
 
@@ -438,24 +472,25 @@
             android:layout_marginBottom="8dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="13dp"
+            android:padding="14dp"
             android:visibility="gone">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="AI 手机操控安全确认"
-                android:textColor="#FDE68A"
-                android:textSize="11sp"
+                android:letterSpacing="0.1"
+                android:text="SAFETY GUARD · AI 手机操控确认"
+                android:textColor="@color/accent_gold"
+                android:textSize="10.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvConfirmSummary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="5dp"
                 android:textColor="@color/text_primary"
-                android:textSize="13.5sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -469,36 +504,37 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="11dp"
                 android:orientation="horizontal">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnConfirmDeny"
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="40dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_call_end"
+                    android:background="@drawable/bg_pill"
                     android:text="拒绝"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp" />
+                    android:textColor="@color/accent_rose"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnConfirmApprove"
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="0dp"
-                    android:layout_height="38dp"
+                    android:layout_height="40dp"
                     android:layout_marginStart="8dp"
-                    android:layout_weight="1.3"
-                    android:background="@drawable/bg_call_start"
+                    android:layout_weight="1.35"
+                    android:background="@drawable/bg_vision_pill"
                     android:text="允许执行"
-                    android:textColor="#04130B"
+                    android:textColor="@color/accent_emerald"
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Scrollable In-Call Pill Strip: Audio Route · Screen Share · Gallery Photo · Voice · Stop -->
+        <!-- Sleek Vector In-Call Action Pill Strip (Zero Emoji Clutter!) -->
         <HorizontalScrollView
             android:id="@+id/liveExtraStrip"
             android:layout_width="match_parent"
@@ -512,7 +548,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="12dp">
+                android:paddingHorizontal="14dp">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnAudioRoute"
@@ -520,10 +556,12 @@
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_speaker"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="🔊 扬声器"
-                    android:textColor="#6EE7B7"
+                    android:paddingHorizontal="12dp"
+                    android:text="扬声器"
+                    android:textColor="@color/accent_emerald"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -531,12 +569,14 @@
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="7dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_screen_share"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="🖥️ 共享屏幕"
-                    android:textColor="#BAE6FD"
+                    android:paddingHorizontal="12dp"
+                    android:text="共享屏幕"
+                    android:textColor="@color/text_primary"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -544,12 +584,14 @@
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="7dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_lasso"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="✏️ 圈画提问"
-                    android:textColor="#7DD3FC"
+                    android:paddingHorizontal="12dp"
+                    android:text="圈画提问"
+                    android:textColor="@color/accent_gold"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -557,12 +599,14 @@
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="7dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_stage_board"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="📋 白板"
-                    android:textColor="#6EE7B7"
+                    android:paddingHorizontal="12dp"
+                    android:text="白板"
+                    android:textColor="@color/accent_aurora"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -570,12 +614,14 @@
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="7dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_photo"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="🖼️ 相册识图"
-                    android:textColor="#C4B5FD"
+                    android:paddingHorizontal="12dp"
+                    android:text="相册识图"
+                    android:textColor="@color/text_primary"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -583,12 +629,14 @@
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="7dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_voice_wave"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="🎙️ 换音色"
-                    android:textColor="#FDE68A"
+                    android:paddingHorizontal="12dp"
+                    android:text="音色"
+                    android:textColor="@color/accent_gold"
                     android:textSize="11.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -596,13 +644,16 @@
                     style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="7dp"
                     android:background="@drawable/bg_pill"
+                    android:drawableStart="@drawable/ic_emergency"
+                    android:drawablePadding="5dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="11dp"
-                    android:text="⛔ 急停"
-                    android:textColor="#FDA4AF"
-                    android:textSize="11.5sp" />
+                    android:paddingHorizontal="12dp"
+                    android:text="急停"
+                    android:textColor="@color/accent_rose"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </HorizontalScrollView>
 
@@ -644,7 +695,7 @@
                 android:imeOptions="actionSend"
                 android:inputType="text"
                 android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
+                android:textColorHint="@color/text_dim"
                 android:textSize="13.5sp" />
 
             <androidx.appcompat.widget.AppCompatButton
@@ -654,105 +705,109 @@
                 android:layout_height="34dp"
                 android:background="@drawable/bg_ctrl_btn_active"
                 android:minWidth="0dp"
-                android:paddingHorizontal="15dp"
+                android:paddingHorizontal="16dp"
                 android:text="发送"
-                android:textColor="#E0F2FE"
+                android:textColor="@color/text_primary"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Bottom 5-Control Icon + Label Call Dock -->
+        <!-- Floating Frosted Obsidian Capsule Bottom Dock -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginHorizontal="14dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/bg_dock_floating"
+            android:elevation="12dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:paddingBottom="16dp"
-            android:paddingTop="4dp">
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="7dp">
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnMic"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
+                android:layout_height="54dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_mic"
                 android:drawablePadding="2dp"
                 android:enabled="false"
                 android:paddingTop="8dp"
-                android:paddingBottom="6dp"
+                android:paddingBottom="5dp"
                 android:text="麦克风"
                 android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:textSize="10sp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnCamera"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_marginStart="8dp"
+                android:layout_height="54dp"
+                android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_camera"
                 android:drawablePadding="2dp"
                 android:enabled="false"
                 android:paddingTop="8dp"
-                android:paddingBottom="6dp"
+                android:paddingBottom="5dp"
                 android:text="实时视觉"
                 android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:textSize="10sp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnCall"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="70dp"
-                android:layout_height="70dp"
-                android:layout_marginHorizontal="10dp"
+                android:layout_width="68dp"
+                android:layout_height="68dp"
+                android:layout_marginHorizontal="8dp"
                 android:background="@drawable/bg_call_start"
                 android:drawableTop="@drawable/ic_call"
                 android:drawablePadding="1dp"
-                android:elevation="8dp"
-                android:paddingTop="13dp"
-                android:paddingBottom="8dp"
+                android:elevation="10dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="7dp"
                 android:text="通话"
                 android:textColor="#04130B"
-                android:textSize="11.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnInterrupt"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="54dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_stop"
                 android:drawablePadding="2dp"
                 android:enabled="false"
                 android:paddingTop="8dp"
-                android:paddingBottom="6dp"
+                android:paddingBottom="5dp"
                 android:text="打断"
                 android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:textSize="10sp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnKeyboard"
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
+                android:layout_height="54dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_ctrl_btn"
                 android:drawableTop="@drawable/ic_keyboard"
                 android:drawablePadding="2dp"
                 android:enabled="false"
                 android:paddingTop="8dp"
-                android:paddingBottom="6dp"
+                android:paddingBottom="5dp"
                 android:text="键盘"
                 android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:textSize="10sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

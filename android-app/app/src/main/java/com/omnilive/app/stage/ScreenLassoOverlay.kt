@@ -27,11 +27,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Mossdive-inspired Cross-App "Circle-to-Ask" (Screen Lasso) Overlay:
- * - Overlays a crisp translucent ink canvas on top of ANY running Android app via TYPE_ACCESSIBILITY_OVERLAY
- * - User draws freely with their finger to circle/underline/frame any region of interest
- * - Composites a high-visibility glowing cyan highlight box + corner brackets (and a 2x zoomed inset if small)
- *   onto the clean captured screenshot, returning a JPEG Data URL + structured normalized coordinate prompt
+ * Obsidian Titanium Cross-App "Circle-to-Ask" (Screen Lasso) Overlay (v3.1.0).
  */
 class ScreenLassoOverlay(private val serviceContext: Context) {
 
@@ -53,7 +49,7 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
                 fun dp(v: Int): Int = (v * density).toInt()
 
                 val root = FrameLayout(serviceContext).apply {
-                    setBackgroundColor(Color.argb(68, 4, 10, 22))
+                    setBackgroundColor(Color.argb(74, 4, 6, 12))
                 }
 
                 val inkCanvas = InkDrawCanvasView(serviceContext)
@@ -65,17 +61,18 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
                     )
                 )
 
-                // Top guidance pill
                 val topHint = TextView(serviceContext).apply {
-                    text = "✏️ 圈出屏幕上想问的区域，松手即可发给 AI"
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#E0F2FE"))
-                    setPadding(dp(16), dp(9), dp(16), dp(9))
+                    text = "圈画屏幕任意区域 · 松手后点击下方发给 AI"
+                    textSize = 12.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    setPadding(dp(18), dp(9), dp(18), dp(9))
                     background = GradientDrawable().apply {
-                        setColor(Color.argb(232, 9, 15, 30))
+                        setColor(Color.argb(242, 10, 15, 28))
                         cornerRadius = dp(22).toFloat()
-                        setStroke(dp(1), Color.parseColor("#38BDF8"))
+                        setStroke(dp(1), Color.parseColor("#E5C98B"))
                     }
+                    elevation = dp(10).toFloat()
                 }
                 root.addView(
                     topHint,
@@ -86,65 +83,82 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
                     ).apply { topMargin = dp(44) }
                 )
 
-                // Bottom action dock: Redraw / Cancel / Send to AI
                 val dock = LinearLayout(serviceContext).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
-                    background = GradientDrawable().apply {
-                        setColor(Color.argb(242, 10, 16, 32))
-                        cornerRadius = dp(26).toFloat()
-                        setStroke(dp(1), Color.parseColor("#334155"))
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.argb(246, 15, 22, 38), Color.argb(248, 7, 10, 20))
+                    ).apply {
+                        cornerRadius = dp(28).toFloat()
+                        setStroke(dp(1), Color.argb(56, 255, 255, 255))
                     }
-                    elevation = dp(10).toFloat()
+                    elevation = dp(12).toFloat()
                 }
 
-                fun makeBtn(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): TextView {
+                fun makeBtn(label: String, bg: GradientDrawable, fgHex: String, onClick: () -> Unit): TextView {
                     return TextView(serviceContext).apply {
                         text = label
                         textSize = 13f
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(Color.parseColor(fgHex))
                         setPadding(dp(16), dp(10), dp(16), dp(10))
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor(bgHex))
-                            cornerRadius = dp(18).toFloat()
-                        }
+                        background = bg
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.WRAP_CONTENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { marginStart = dp(6); marginEnd = dp(6) }
+                        ).apply { marginStart = dp(5); marginEnd = dp(5) }
                         setOnClickListener { onClick() }
                     }
                 }
 
-                val btnSend = makeBtn("✨ 发给 AI 提问", "#38BDF8", "#04130B") {
+                val sendBg = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#F1DAB0"), Color.parseColor("#CDA964"))
+                ).apply { cornerRadius = dp(18).toFloat() }
+
+                val btnSend = makeBtn("发给 AI 提问", sendBg, "#04060C") {
                     val pts = inkCanvas.getPoints()
                     val bounds = LassoBounds.fromPixelPoints(pts, inkCanvas.width.coerceAtLeast(1), inkCanvas.height.coerceAtLeast(1))
                     if (bounds == null) {
-                        topHint.text = "请先用手指在屏幕上画一个圈或框"
+                        topHint.text = "请先用手指在屏幕上圈出目标区域"
                         return@makeBtn
                     }
                     val dataUrl = compositeAnnotatedScreenshot(baseScreenshot, pts, inkCanvas.width, inkCanvas.height, bounds)
                     dismissInternal()
                     runCatching { if (!baseScreenshot.isRecycled) baseScreenshot.recycle() }
                     onComplete(dataUrl, bounds)
-                }.apply { alpha = 0.45f }
+                }.apply { alpha = 0.42f }
 
                 inkCanvas.onStrokeUpdated = { hasPoints ->
-                    btnSend.alpha = if (hasPoints) 1.0f else 0.45f
-                    if (hasPoints) topHint.text = "✓ 已选中区域 · 点击下方「发给 AI 提问」或继续补画"
+                    btnSend.alpha = if (hasPoints) 1.0f else 0.42f
+                    if (hasPoints) topHint.text = "已锁定圈选区域 · 点击「发给 AI 提问」"
                 }
 
-                dock.addView(makeBtn("取消", "#3F1D2E", "#FDA4AF") {
+                dock.addView(makeBtn(
+                    "取消",
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#2E1320"))
+                        cornerRadius = dp(18).toFloat()
+                    },
+                    "#FB7185"
+                ) {
                     dismissInternal()
                     runCatching { if (!baseScreenshot.isRecycled) baseScreenshot.recycle() }
                     onCancel()
                 })
-                dock.addView(makeBtn("重画", "#1E293B", "#E2E8F0") {
+                dock.addView(makeBtn(
+                    "重画",
+                    GradientDrawable().apply {
+                        setColor(Color.parseColor("#162036"))
+                        cornerRadius = dp(18).toFloat()
+                    },
+                    "#E2E8F0"
+                ) {
                     inkCanvas.clearStrokes()
-                    btnSend.alpha = 0.45f
-                    topHint.text = "✏️ 圈出屏幕上想问的区域，松手即可发给 AI"
+                    btnSend.alpha = 0.42f
+                    topHint.text = "圈画屏幕任意区域 · 松手后点击下方发给 AI"
                 })
                 dock.addView(btnSend)
 
@@ -199,26 +213,26 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
         var onStrokeUpdated: ((Boolean) -> Unit)? = null
 
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(110, 56, 189, 248)
+            color = Color.argb(115, 229, 201, 139)
             style = Paint.Style.STROKE
             strokeWidth = 11f * density
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#7DD3FC")
+            color = Color.parseColor("#F5DFB0")
             style = Paint.Style.STROKE
             strokeWidth = 3.8f * density
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#34D399")
+            color = Color.parseColor("#2DD4BF")
             style = Paint.Style.STROKE
             strokeWidth = 2.2f * density
         }
         private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(36, 52, 211, 153)
+            color = Color.argb(32, 45, 212, 191)
             style = Paint.Style.FILL
         }
         private val tmpRect = RectF()
@@ -276,11 +290,6 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
     }
 
     companion object {
-        /**
-         * Renders the user's glowing stroke & normalized highlight rectangle onto a scaled copy of the
-         * screenshot. If the circled region is small (< 24% area), also composites a sharp 2x inset crop
-         * in an opposite corner so the Vision model reads small text/icons with crystal clarity!
-         */
         fun compositeAnnotatedScreenshot(
             source: Bitmap,
             strokePoints: List<Pair<Float, Float>>,
@@ -298,7 +307,6 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
             val outBmp = Bitmap.createScaledBitmap(source, outW, outH, true).copy(Bitmap.Config.ARGB_8888, true)
             val canvas = Canvas(outBmp)
 
-            // Draw subtle dark vignette outside selection? Keep full screen readable; draw vivid neon stroke & box
             val rxScale = outW.toFloat() / canvasW.coerceAtLeast(1).toFloat()
             val ryScale = outH.toFloat() / canvasH.coerceAtLeast(1).toFloat()
             if (strokePoints.size >= 2) {
@@ -308,14 +316,14 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
                     p.lineTo(strokePoints[i].first * rxScale, strokePoints[i].second * ryScale)
                 }
                 val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(120, 56, 189, 248)
+                    color = Color.argb(120, 229, 201, 139)
                     style = Paint.Style.STROKE
                     strokeWidth = max(6f, outW * 0.012f)
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
                 }
                 val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.parseColor("#38BDF8")
+                    color = Color.parseColor("#E5C98B")
                     style = Paint.Style.STROKE
                     strokeWidth = max(3f, outW * 0.005f)
                     strokeCap = Paint.Cap.ROUND
@@ -332,13 +340,12 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
                 bounds.bottom * outH
             )
             val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#34D399")
+                color = Color.parseColor("#2DD4BF")
                 style = Paint.Style.STROKE
                 strokeWidth = max(3f, outW * 0.0045f)
             }
             canvas.drawRoundRect(boxRect, 10f, 10f, boxStroke)
 
-            // 2x high-res crop inset for small selections so tiny text/icons remain razor-sharp
             if (bounds.areaRatio < 0.24f) {
                 val pad = 0.02f
                 val cropL = ((bounds.left - pad).coerceIn(0f, 0.96f) * srcW).toInt()
@@ -354,13 +361,12 @@ class ScreenLassoOverlay(private val serviceContext: Context) {
                     val iw = (cw * insetScale).toInt().coerceAtLeast(80)
                     val ih = (ch * insetScale).toInt().coerceAtLeast(60)
                     val margin = (outW * 0.03f).toInt()
-                    // Place inset on opposite vertical half from user's circle
                     val dstTop = if (bounds.cy < 0.5f) outH - ih - margin else margin
                     val dstLeft = outW - iw - margin
                     val dstRect = Rect(dstLeft, dstTop, dstLeft + iw, dstTop + ih)
                     canvas.drawBitmap(source, Rect(cropL, cropT, cropL + cw, cropT + ch), dstRect, null)
                     canvas.drawRect(dstRect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.parseColor("#38BDF8")
+                        color = Color.parseColor("#E5C98B")
                         style = Paint.Style.STROKE
                         strokeWidth = 4f
                     })

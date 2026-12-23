@@ -3,11 +3,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Mossdive-inspired iOS Circle-to-Ask (Lasso Annotation) Sheet:
-/// - Accepts a live camera freeze frame OR lets the user pick any photo/screenshot from PhotosPicker
-/// - User draws a glowing cyan lasso around any region of interest
-/// - Composites the neon stroke + emerald bounding box + 2x zoomed corner inset on small regions,
-///   then returns the annotated JPEG Data URL + normalized LassoBounds to LiveCallViewModel
+/// Obsidian Titanium iOS Circle-to-Ask (Lasso Annotation) Sheet (v3.1.0).
 public struct LassoAnnotateSheet: View {
     public let initialImage: UIImage?
     public let onSend: (_ dataUrl: String, _ bounds: LassoBounds, _ note: String) -> Void
@@ -49,8 +45,8 @@ public struct LassoAnnotateSheet: View {
                                     var path = Path()
                                     path.move(to: seg[0])
                                     for pt in seg.dropFirst() { path.addLine(to: pt) }
-                                    ctx.stroke(path, with: .color(.cyan.opacity(0.4)), style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                                    ctx.stroke(path, with: .color(.cyan), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                                    ctx.stroke(path, with: .color(OmniTheme.goldChampagne.opacity(0.42)), style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
+                                    ctx.stroke(path, with: .color(OmniTheme.goldChampagne), style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
                                 }
                                 if let b = currentBounds(in: fitted) {
                                     let rect = CGRect(
@@ -59,8 +55,8 @@ public struct LassoAnnotateSheet: View {
                                         width: b.width * fitted.width,
                                         height: b.height * fitted.height
                                     )
-                                    ctx.fill(Path(roundedRect: rect, cornerRadius: 10), with: .color(.mint.opacity(0.14)))
-                                    ctx.stroke(Path(roundedRect: rect, cornerRadius: 10), with: .color(.mint), lineWidth: 2.2)
+                                    ctx.fill(Path(roundedRect: rect, cornerRadius: 10), with: .color(OmniTheme.auroraTeal.opacity(0.14)))
+                                    ctx.stroke(Path(roundedRect: rect, cornerRadius: 10), with: .color(OmniTheme.auroraTeal), lineWidth: 2.2)
                                 }
                             }
                             .gesture(
@@ -83,16 +79,17 @@ public struct LassoAnnotateSheet: View {
                         .onAppear { canvasSize = geo.size }
                         .onChange(of: geo.size) { canvasSize = $0 }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.cyan.opacity(0.35), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(OmniTheme.borderGold, lineWidth: 1))
                     .padding(.horizontal, 14)
 
                     TextField("可选补充问题（不填也可直接开口问）...", text: $noteText)
                         .textFieldStyle(.plain)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color(red: 0.08, green: 0.12, blue: 0.21), in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundColor(.white)
+                        .padding(.vertical, 11)
+                        .background(OmniTheme.surfaceGlass, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(OmniTheme.borderHairline, lineWidth: 1))
+                        .foregroundColor(OmniTheme.textPlatinum)
                         .padding(.horizontal, 14)
 
                     HStack(spacing: 10) {
@@ -103,16 +100,16 @@ public struct LassoAnnotateSheet: View {
                         .font(.subheadline.bold())
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-                        .foregroundColor(.white)
+                        .background(OmniTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundColor(OmniTheme.textPlatinum)
 
                         PhotosPicker(selection: $pickedItem, matching: .images) {
                             Text("换图")
                                 .font(.subheadline.bold())
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
-                                .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-                                .foregroundColor(.cyan)
+                                .background(OmniTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                                .foregroundColor(OmniTheme.goldChampagne)
                         }
 
                         Button {
@@ -122,12 +119,15 @@ public struct LassoAnnotateSheet: View {
                             dismiss()
                             onSend(url, bounds, noteText)
                         } label: {
-                            Text("✨ 发给 AI 提问")
+                            Text("发给 AI 提问")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(allPoints.isEmpty ? Color.cyan.opacity(0.35) : Color.cyan, in: RoundedRectangle(cornerRadius: 14))
-                                .foregroundColor(.black)
+                                .background(
+                                    allPoints.isEmpty ? AnyShapeStyle(OmniTheme.goldChampagne.opacity(0.32)) : AnyShapeStyle(OmniTheme.goldGradient),
+                                    in: RoundedRectangle(cornerRadius: 14)
+                                )
+                                .foregroundColor(OmniTheme.bgObsidian)
                         }
                         .disabled(allPoints.isEmpty)
                     }
@@ -135,31 +135,30 @@ public struct LassoAnnotateSheet: View {
                     .padding(.bottom, 12)
                 } else {
                     Spacer()
-                    VStack(spacing: 14) {
-                        Image(systemName: "pencil.and.outline")
-                            .font(.system(size: 44))
-                            .foregroundColor(.cyan)
+                    VStack(spacing: 16) {
+                        OmniIconSquircle(symbol: "pencil.tip.crop.circle", accent: OmniTheme.goldChampagne, size: 58)
                         Text("选择相册截图或开启镜头后直接圈画提问")
                             .font(.subheadline)
-                            .foregroundColor(.white.opacity(0.8))
+                            .foregroundColor(OmniTheme.textSilver)
                         PhotosPicker(selection: $pickedItem, matching: .images) {
-                            Text("🖼️ 从相册选择图片 / 截屏")
-                                .font(.headline)
-                                .foregroundColor(.black)
+                            Label("从相册选择图片 / 截屏", systemImage: "photo.on.rectangle.angled")
+                                .font(.subheadline.bold())
+                                .foregroundColor(OmniTheme.bgObsidian)
                                 .padding(.horizontal, 22)
                                 .padding(.vertical, 13)
-                                .background(Color.cyan, in: Capsule())
+                                .background(OmniTheme.goldGradient, in: Capsule())
                         }
                     }
                     Spacer()
                 }
             }
-            .background(Color(red: 0.035, green: 0.05, blue: 0.1).ignoresSafeArea())
-            .navigationTitle("✏️ 圈画提问 (Circle-to-Ask)")
+            .background(OmniTheme.bgObsidian.ignoresSafeArea())
+            .navigationTitle("圈画提问 · Circle-to-Ask")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { dismiss() }
+                        .foregroundColor(OmniTheme.goldChampagne)
                 }
             }
             .onChange(of: pickedItem) { item in
@@ -204,13 +203,12 @@ public struct LassoAnnotateSheet: View {
             image.draw(in: CGRect(origin: .zero, size: outSize))
             let cg = ctx.cgContext
 
-            // Draw user strokes
             let sx = outSize.width / max(1, fitted.width)
             let sy = outSize.height / max(1, fitted.height)
             cg.setLineCap(.round)
             cg.setLineJoin(.round)
             for seg in strokes where seg.count >= 2 {
-                cg.setStrokeColor(UIColor.systemCyan.cgColor)
+                cg.setStrokeColor(UIColor(red: 0.90, green: 0.79, blue: 0.55, alpha: 1).cgColor)
                 cg.setLineWidth(max(3, outSize.width * 0.005))
                 cg.beginPath()
                 cg.move(to: CGPoint(x: (seg[0].x - fitted.minX) * sx, y: (seg[0].y - fitted.minY) * sy))
@@ -220,14 +218,13 @@ public struct LassoAnnotateSheet: View {
                 cg.strokePath()
             }
 
-            // Draw emerald highlight bounding box
             let box = CGRect(
                 x: bounds.left * outSize.width,
                 y: bounds.top * outSize.height,
                 width: bounds.width * outSize.width,
                 height: bounds.height * outSize.height
             )
-            cg.setStrokeColor(UIColor.systemMint.cgColor)
+            cg.setStrokeColor(UIColor.systemTeal.cgColor)
             cg.setLineWidth(max(3, outSize.width * 0.0045))
             cg.stroke(box)
         }
