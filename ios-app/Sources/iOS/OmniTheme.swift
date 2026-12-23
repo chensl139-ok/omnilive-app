@@ -23,6 +23,7 @@ public enum OmniTheme {
     public static let textPlatinum = Color(hex: 0xF8FAFC)
     public static let textSilver = Color(hex: 0xCBD5E1)
     public static let textMuted = Color(hex: 0x8C9BB5)
+    public static let textDim = Color(hex: 0x64748B)
 
     // Hairline Borders
     public static let borderHairline = Color.white.opacity(0.14)
