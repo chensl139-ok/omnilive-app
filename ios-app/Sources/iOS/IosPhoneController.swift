@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import Combine
 import Foundation
 import UIKit
@@ -31,18 +32,22 @@ public final class IosPhoneController: ObservableObject {
     public var onStageBoardClose: (() -> Void)?
 
     private let configStore: AppConfigStore
+    private let memoryStore: UserMemoryStore
     private var continuation: CheckedContinuation<Bool, Never>?
     private var promptContinuation: CheckedContinuation<String?, Never>?
     private let lowRiskTools: Set<String> = [
-        "phone_status", "phone_copy_text",
+        "phone_status", "phone_copy_text", "phone_toggle_flashlight", "phone_navigate",
+        "memory_save", "memory_forget", "memory_list",
         "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"
     ]
     private let stageTools: Set<String> = [
-        "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"
+        "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user",
+        "memory_save", "memory_forget", "memory_list"
     ]
 
-    public init(configStore: AppConfigStore) {
+    public init(configStore: AppConfigStore, memoryStore: UserMemoryStore = UserMemoryStore()) {
         self.configStore = configStore
+        self.memoryStore = memoryStore
         UIDevice.current.isBatteryMonitoringEnabled = true
     }
 
@@ -97,6 +102,11 @@ public final class IosPhoneController: ObservableObject {
         case "phone_open_url": return "打开链接：\((args["url"] as? String) ?? "")"
         case "phone_run_shortcut": return "运行快捷指令：「\((args["shortcut_name"] as? String) ?? "")」"
         case "phone_copy_text": return "复制到剪贴板：「\(String(((args["text"] as? String) ?? "").prefix(24)))」"
+        case "phone_toggle_flashlight": return ((args["enabled"] as? Bool) ?? true) ? "打开 iPhone 手电筒" : "关闭 iPhone 手电筒"
+        case "phone_navigate": return "地图导航前往：「\(String(((args["destination"] as? String) ?? "").prefix(24)))」"
+        case "memory_save": return "记住偏好：「\(String(((args["content"] as? String) ?? "").prefix(24)))」"
+        case "memory_forget": return "忘掉记忆：「\(String(((args["keyword"] as? String) ?? "").prefix(24)))」"
+        case "memory_list": return "查看本机长期记忆"
         case "stage_show_board": return "展开 AI 白板：「\(String(((args["title"] as? String) ?? "交互白板").prefix(22)))」"
         case "stage_update_board": return "更新 AI 白板内容"
         case "stage_close_board": return "关闭 AI 白板"
@@ -193,6 +203,43 @@ public final class IosPhoneController: ObservableObject {
             appendLog(tool: name, summary: summary, status: "done")
             return ["ok": true, "message": "已复制到 iPhone 剪贴板"]
 
+        case "phone_toggle_flashlight":
+            let enabled = (args["enabled"] as? Bool) ?? true
+            guard let dev = AVCaptureDevice.default(for: .video), dev.hasTorch else {
+                appendLog(tool: name, summary: summary, status: "error")
+                return ["ok": false, "message": "当前设备不支持手电筒控制"]
+            }
+            do {
+                try dev.lockForConfiguration()
+                if enabled {
+                    try dev.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+                } else {
+                    dev.torchMode = .off
+                }
+                dev.unlockForConfiguration()
+                appendLog(tool: name, summary: summary, status: "done")
+                return ["ok": true, "enabled": enabled, "message": enabled ? "已打开 iPhone 手电筒" : "已关闭 iPhone 手电筒"]
+            } catch {
+                appendLog(tool: name, summary: summary, status: "error")
+                return ["ok": false, "message": "手电筒切换失败：\(error.localizedDescription)"]
+            }
+
+        case "phone_navigate":
+            let dest = ((args["destination"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !dest.isEmpty else {
+                return ["ok": false, "message": "目的地不能为空"]
+            }
+            let mode = ((args["mode"] as? String) ?? "driving").lowercased()
+            let dirFlg = mode == "walking" ? "w" : (mode == "transit" ? "r" : "d")
+            let enc = dest.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? dest
+            let mapUrlStr = "http://maps.apple.com/?daddr=\(enc)&dirflg=\(dirFlg)"
+            guard let url = URL(string: mapUrlStr) else {
+                return ["ok": false, "message": "导航地址编码失败"]
+            }
+            let opened = await UIApplication.shared.open(url)
+            appendLog(tool: name, summary: summary, status: opened ? "done" : "error")
+            return ["ok": opened, "destination": dest, "message": opened ? "已通过苹果地图发起前往「\(dest)」的导航" : "拉起导航失败"]
+
         default:
             appendLog(tool: name, summary: summary, status: "unsupported")
             return ["ok": false, "message": "iOS 沙箱不支持该底层操作，请改用 phone_run_shortcut 或 phone_open_app。"]
@@ -241,6 +288,28 @@ public final class IosPhoneController: ObservableObject {
                 appendLog(tool: name, summary: summary, status: "denied")
                 return ["ok": false, "dismissed": true, "message": "用户关闭了决策卡片，未选择任何选项。"]
             }
+
+        case "memory_save":
+            let cat = (args["category"] as? String) ?? "preference"
+            let content = ((args["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let saved = memoryStore.saveMemory(category: cat, content: content) else {
+                return ["ok": false, "message": "记忆内容不能为空"]
+            }
+            AgentPromptBuilder.activeMemoryDigest = memoryStore.buildPromptDigest()
+            appendLog(tool: name, summary: summary, status: "done")
+            return ["ok": true, "id": saved.id, "category": saved.categoryLabel, "content": saved.content, "message": "已记入本机长期记忆（\(saved.categoryLabel)）：\(saved.content)"]
+
+        case "memory_forget":
+            let kw = ((args["keyword"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = memoryStore.forgetByKeyword(kw)
+            AgentPromptBuilder.activeMemoryDigest = memoryStore.buildPromptDigest()
+            appendLog(tool: name, summary: summary, status: "done")
+            return ["ok": true, "removed_count": count, "message": count > 0 ? "已忘掉 \(count) 条包含「\(kw)」的记忆。" : "未找到包含「\(kw)」的记忆条目。"]
+
+        case "memory_list":
+            let items = memoryStore.enabledItems.map { ["id": $0.id, "category": $0.categoryLabel, "content": $0.content] }
+            appendLog(tool: name, summary: summary, status: "done")
+            return ["ok": true, "count": items.count, "memories": items, "message": items.isEmpty ? "当前暂无保存的长期记忆。" : "共保存 \(items.count) 条长期记忆。"]
 
         default:
             return ["ok": false, "message": "未知 Stage 工具"]

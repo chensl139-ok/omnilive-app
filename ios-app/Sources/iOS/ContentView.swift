@@ -8,6 +8,7 @@ public struct ContentView: View {
     @StateObject private var vm = LiveCallViewModel()
     @State private var showProviders = false
     @State private var showHistory = false
+    @State private var showMemory = false
     @State private var showSettings = false
     @State private var showPhoneControl = false
     @State private var showVoicePicker = false
@@ -106,6 +107,7 @@ public struct ContentView: View {
         }
         .sheet(isPresented: $showProviders) { ProviderPickerSheet(vm: vm) }
         .sheet(isPresented: $showHistory) { HistorySheet(vm: vm) }
+        .sheet(isPresented: $showMemory) { MemorySheet(vm: vm) }
         .sheet(isPresented: $showSettings) { SettingsSheet(vm: vm) }
         .sheet(isPresented: $showPhoneControl) { PhoneControlSheet(vm: vm, configStore: vm.configStore) }
         .sheet(isPresented: $showVoicePicker) { LiveVoicePickerSheet(vm: vm) }
@@ -232,6 +234,7 @@ public struct ContentView: View {
             topIconButton("iphone.radiowaves.left.and.right", color: vm.configStore.phoneControlEnabled ? OmniTheme.emerald : OmniTheme.textMuted) { showPhoneControl = true }
             Menu {
                 Button { showSettings = true } label: { Label("模型与密钥设置", systemImage: "gearshape") }
+                Button { showMemory = true } label: { Label("我的长期记忆", systemImage: "brain.head.profile") }
                 Button { showSetupWizard = true } label: { Label("环境就绪检查", systemImage: "checkmark.shield") }
                 Button { showHistory = true } label: { Label("会话历史记录", systemImage: "clock.arrow.circlepath") }
                 Button { showDebug = true } label: { Label("实时协议日志", systemImage: "terminal") }

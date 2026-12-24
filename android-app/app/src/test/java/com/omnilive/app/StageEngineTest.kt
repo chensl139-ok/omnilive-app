@@ -164,9 +164,12 @@ class StageEngineTest {
         assertTrue("screen_clear_annotations" in allNames)
         assertTrue("phone_scroll_find" in allNames)
 
-        // When phone control is disabled, Stage Board + Decision Prompts remain active while physical click tools are excluded!
+        // When phone control is disabled, Stage Board + Decision Prompts + Long-Term Memory remain active while physical click tools are excluded!
         assertEquals(
-            setOf("stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"),
+            setOf(
+                "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user",
+                "memory_save", "memory_forget", "memory_list"
+            ),
             stageOnlyNames
         )
 
@@ -183,10 +186,10 @@ class StageEngineTest {
     @Test
     fun openAiAndGeminiToolSchemasAlsoExposeStageTools() {
         val oaStageOnly = PhoneAgentController.openAiToolsJson(includePhoneTools = false)
-        assertEquals(4, oaStageOnly.length())
+        assertEquals(7, oaStageOnly.length())
         val gmFull = PhoneAgentController.geminiToolsJson(includePhoneTools = true)
         val decls = gmFull.getJSONObject(0).getJSONArray("functionDeclarations")
-        assertTrue("Gemini declarations should include all phone + stage tools", decls.length() >= 20)
+        assertTrue("Gemini declarations should include all phone + stage + memory tools", decls.length() >= 28)
     }
 
     @Test

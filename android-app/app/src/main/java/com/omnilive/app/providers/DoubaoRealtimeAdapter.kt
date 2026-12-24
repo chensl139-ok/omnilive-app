@@ -30,6 +30,7 @@ class DoubaoRealtimeAdapter(
     override val providerId: String = "doubao_realtime"
     private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
     @Volatile private var ws: WebSocket? = null
+    @Volatile private var socketReadyForMedia = false
     private val closed = AtomicBoolean(false)
     private val sessionId = UUID.randomUUID().toString()
     private var turnSeq = 0
@@ -111,15 +112,20 @@ class DoubaoRealtimeAdapter(
 
         when {
             eventId == 50 -> { // ConnectionStarted -> send StartSession (100)
+                val sysRole = AgentPromptBuilder.buildInstructions(
+                    baseInstructions = settings.instructions.ifBlank { "你是自然热情的中文助手。" },
+                    phoneControlEnabled = false
+                )
                 val startJson = JSONObject()
                     .put("asr", JSONObject().put("extra", JSONObject().put("end_smooth_window_ms", 1500)))
                     .put("tts", JSONObject()
                         .put("speaker", settings.voiceId.ifBlank { "zh_female_vv_jupiter_bigtts" })
                         .put("audio_config", JSONObject().put("channel", 1).put("format", "pcm_s16le").put("sample_rate", 24000)))
-                    .put("dialog", JSONObject().put("bot_name", "豆包").put("system_role", settings.instructions.ifBlank { "你是自然热情的中文助手。" }))
+                    .put("dialog", JSONObject().put("bot_name", "豆包").put("system_role", sysRole))
                 ws?.send(encodeFrame(1, 100, startJson.toString().toByteArray(), sessionId, 1, true).toByteString())
             }
             eventId == 150 -> { // SessionStarted
+                socketReadyForMedia = true
                 listener.onSessionReady(SessionReadyInfo(providerId, sessionId, 24000, null, false))
                 listener.onStatusChanged("ready", "豆包 Realtime 已就绪")
             }
@@ -154,13 +160,13 @@ class DoubaoRealtimeAdapter(
     }
 
     override fun sendAudioPcm16(pcm16k: ByteArray) {
-        if (closed.get() || pcm16k.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || pcm16k.isEmpty()) return
         ws?.send(encodeFrame(2, 200, pcm16k, sessionId, 0, true).toByteString())
     }
 
     override fun sendText(text: String) {
         val clean = text.trim()
-        if (closed.get() || clean.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || clean.isEmpty()) return
         val body = JSONObject().put("content", clean).toString().toByteArray()
         ws?.send(encodeFrame(1, 501, body, sessionId, 1, true).toByteString())
         listener.onTranscript("user", clean, "replace", true, "u:${UUID.randomUUID().toString().take(6)}")
@@ -168,6 +174,7 @@ class DoubaoRealtimeAdapter(
 
     override fun close() {
         if (closed.getAndSet(true)) return
+        socketReadyForMedia = false
         runCatching {
             ws?.send(encodeFrame(1, 102, "{}".toByteArray(), sessionId, 1, true).toByteString())
             ws?.send(encodeFrame(1, 2, "{}".toByteArray(), null, 1, true).toByteString())

@@ -10,6 +10,7 @@ public final class GeminiLiveAdapter: NSObject, LiveProviderAdapter, URLSessionW
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var closed = false
+    private var socketReadyForMedia = false
     private var turnSeq = 0
     private var currentRunId = "gemini-1"
 
@@ -88,6 +89,7 @@ public final class GeminiLiveAdapter: NSObject, LiveProviderAdapter, URLSessionW
         guard let d = raw.data(using: .utf8),
               let msg = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
         if msg["setupComplete"] != nil {
+            socketReadyForMedia = true
             delegate?.onSessionReady(SessionReadyInfo(
                 providerId: providerId,
                 sessionId: "gemini-\(UUID().uuidString.prefix(8))",
@@ -152,18 +154,18 @@ public final class GeminiLiveAdapter: NSObject, LiveProviderAdapter, URLSessionW
     }
 
     public func sendAudioPcm16(_ pcm16k: Data) {
-        guard !closed, !pcm16k.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !pcm16k.isEmpty else { return }
         sendJson(["realtimeInput": ["mediaChunks": [["mimeType": "audio/pcm;rate=16000", "data": pcm16k.base64EncodedString()]]]])
     }
 
     public func sendVideoJpeg(_ jpegData: Data) {
-        guard !closed, !jpegData.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !jpegData.isEmpty else { return }
         sendJson(["realtimeInput": ["mediaChunks": [["mimeType": "image/jpeg", "data": jpegData.base64EncodedString()]]]])
     }
 
     public func sendText(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !clean.isEmpty else { return }
         sendJson(["clientContent": ["turns": [["role": "user", "parts": [["text": clean]]]], "turnComplete": true]])
         delegate?.onTranscript(role: "user", text: clean, mode: "replace", final: true, key: "u:\(UUID().uuidString.prefix(6))")
     }
@@ -180,6 +182,7 @@ public final class GeminiLiveAdapter: NSObject, LiveProviderAdapter, URLSessionW
 
     public func close() {
         closed = true
+        socketReadyForMedia = false
         task?.cancel(with: .normalClosure, reason: nil)
         session?.invalidateAndCancel()
     }

@@ -291,10 +291,10 @@ class AgentLifecycleAndLoopTest {
         assertTrue(inputProps.has("clear_first"))
         assertTrue(inputProps.has("submit"))
 
-        // Check phoneControlEnabled=false keeps ONLY 4 stage_* tools across all 3 formats
-        assertEquals(4, PhoneAgentController.mossToolsJson(false).length())
-        assertEquals(4, PhoneAgentController.openAiToolsJson(false).length())
-        assertEquals(4, PhoneAgentController.geminiToolsJson(false).getJSONObject(0).getJSONArray("functionDeclarations").length())
+        // Check phoneControlEnabled=false keeps 4 stage_* + 3 memory_* (7 total) across all 3 formats
+        assertEquals(7, PhoneAgentController.mossToolsJson(false).length())
+        assertEquals(7, PhoneAgentController.openAiToolsJson(false).length())
+        assertEquals(7, PhoneAgentController.geminiToolsJson(false).getJSONObject(0).getJSONArray("functionDeclarations").length())
     }
 
     @Test
@@ -452,7 +452,7 @@ class AgentLifecycleAndLoopTest {
             assertTrue(sysText.contains("stage_show_board"))
             assertFalse(sysText.contains("phone_kill_app"))
             val decls = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations")
-            assertEquals(4, decls.length())
+            assertEquals(7, decls.length())
         }
     }
 

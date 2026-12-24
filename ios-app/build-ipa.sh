@@ -39,7 +39,7 @@ xcodebuild \
 APP_PATH="$BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/OmniLive.app"
 mkdir -p "$BUILD_DIR/Payload"
 cp -R "$APP_PATH" "$BUILD_DIR/Payload/"
-(cd "$BUILD_DIR" && zip -qr "../../OmniLive-ios-v4.1.0-unsigned.ipa" Payload)
-ls -lh "../OmniLive-ios-v4.1.0-unsigned.ipa"
-echo "==> 已生成 iOS 安装包：$(cd .. && pwd)/OmniLive-ios-v4.1.0-unsigned.ipa"
+(cd "$BUILD_DIR" && zip -qr "../../OmniLive-ios-v5.0.0-unsigned.ipa" Payload)
+ls -lh "../OmniLive-ios-v5.0.0-unsigned.ipa"
+echo "==> 已生成 iOS 安装包：$(cd .. && pwd)/OmniLive-ios-v5.0.0-unsigned.ipa"
 echo "提示：可使用 Sideloadly / AltStore / 爱思助手 自签名安装到 iPhone，或在 Xcode 中选择你的 Apple ID 直接真机运行。"

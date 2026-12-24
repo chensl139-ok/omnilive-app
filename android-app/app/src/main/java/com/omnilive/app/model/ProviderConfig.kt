@@ -277,6 +277,16 @@ class AppConfigStore(context: Context) {
             val platformUrl = j.optString("platformUrl", def.platformUrl)
             var apiBase = j.optString("apiBaseUrl", def.apiBaseUrl)
             var wsUrl = j.optString("wsUrl", def.wsUrl)
+            val storedKey = j.optString("apiKey", def.apiKey)
+            val plainKey = SecureKeyVault.decrypt(storedKey)
+            // Seamless zero-loss migration: auto-upgrade legacy plaintext API key to Keystore AES-256-GCM
+            if (plainKey.isNotBlank() && !SecureKeyVault.isEncrypted(storedKey)) {
+                val enc = SecureKeyVault.encrypt(plainKey)
+                if (SecureKeyVault.isEncrypted(enc)) {
+                    j.put("apiKey", enc)
+                    prefs.edit().putString("cfg_$providerId", j.toString()).apply()
+                }
+            }
             if (providerId == "moss_live") {
                 val (p, a, w) = ProviderCatalog.resolveMossEndpoints(platformUrl)
                 apiBase = a
@@ -286,7 +296,7 @@ class AppConfigStore(context: Context) {
                     platformUrl = p,
                     apiBaseUrl = apiBase,
                     wsUrl = wsUrl,
-                    apiKey = j.optString("apiKey", def.apiKey),
+                    apiKey = plainKey,
                     model = j.optString("model", def.model),
                     voiceId = j.optString("voiceId", def.voiceId),
                     instructions = j.optString("instructions", def.instructions),
@@ -300,7 +310,7 @@ class AppConfigStore(context: Context) {
                     platformUrl = platformUrl,
                     apiBaseUrl = apiBase,
                     wsUrl = wsUrl,
-                    apiKey = j.optString("apiKey", def.apiKey),
+                    apiKey = plainKey,
                     model = j.optString("model", def.model),
                     voiceId = j.optString("voiceId", def.voiceId),
                     instructions = j.optString("instructions", def.instructions),
@@ -318,12 +328,19 @@ class AppConfigStore(context: Context) {
         }.getOrDefault(def)
     }
 
+    fun isApiKeyEncryptedAtRest(providerId: String): Boolean {
+        val raw = prefs.getString("cfg_$providerId", null) ?: return false
+        val storedKey = runCatching { JSONObject(raw).optString("apiKey", "") }.getOrDefault("")
+        return storedKey.isNotBlank() && SecureKeyVault.isEncrypted(storedKey)
+    }
+
     fun saveSettings(s: ProviderSettings) {
+        val encryptedKey = if (s.apiKey.isBlank()) "" else SecureKeyVault.encrypt(s.apiKey.trim())
         val j = JSONObject().apply {
             put("platformUrl", s.platformUrl)
             put("apiBaseUrl", s.apiBaseUrl)
             put("wsUrl", s.wsUrl)
-            put("apiKey", s.apiKey)
+            put("apiKey", encryptedKey)
             put("model", s.model)
             put("voiceId", s.voiceId)
             put("instructions", s.instructions)

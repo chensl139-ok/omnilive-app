@@ -8,6 +8,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -57,11 +58,13 @@ import com.omnilive.app.model.ConversationHistoryStore
 import com.omnilive.app.model.ProviderCatalog
 import com.omnilive.app.model.QuickPreset
 import com.omnilive.app.model.SavedSession
+import com.omnilive.app.model.UserMemoryStore
 import com.omnilive.app.phone.OmniAccessibilityService
 import com.omnilive.app.phone.PhoneActionRecord
 import com.omnilive.app.phone.PhoneAgentController
 import com.omnilive.app.phone.PhoneConfirmRequest
 import com.omnilive.app.phone.PhoneControlUiBridge
+import com.omnilive.app.providers.AgentPromptBuilder
 import com.omnilive.app.providers.LiveAdapterListener
 import com.omnilive.app.providers.LiveProviderAdapter
 import com.omnilive.app.providers.LiveProviderFactory
@@ -163,10 +166,42 @@ class MainActivity : AppCompatActivity() {
 
         if (SetupWizardSheet.shouldAutoShow(this, viewModel.configStore)) {
             mainHandler.postDelayed({ openSetupWizard() }, 360L)
+        } else {
+            mainHandler.postDelayed({ handleExternalActionIntent(intent) }, 220L)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExternalActionIntent(intent)
+    }
+
+    private fun handleExternalActionIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_AUTO_ACTION)?.trim().orEmpty()
+        if (action.isEmpty()) return
+        intent?.removeExtra(EXTRA_AUTO_ACTION)
+        when (action) {
+            ACTION_START_CALL -> if (viewModel.uiState.value.isIdle) requestMicAndCall()
+            ACTION_START_VISION -> viewModel.coordinator.dispatchPreset(
+                QuickPreset("entry_vision", "📷", "实时视觉", "快捷入口", "camera", "", true)
+            )
+            ACTION_CLEAR_BG -> viewModel.coordinator.dispatchPreset(
+                QuickPreset(
+                    "entry_clean",
+                    "⚡",
+                    "一键清后台",
+                    "安全清理后台",
+                    "prompt",
+                    "帮我一键清理手机后台，保留 OmniLive 和我长期记忆里的白名单应用",
+                    true
+                )
+            )
         }
     }
 
     @Volatile private var openComposerOnReady = false
+    @Volatile private var pendingResumeSession: SavedSession? = null
 
     override fun onResume() {
         super.onResume()
@@ -410,7 +445,10 @@ class MainActivity : AppCompatActivity() {
             onClosed = { viewModel.coordinator.onStageBoardClosed() }
         )
 
-        phoneController = PhoneAgentController(this, viewModel.configStore, object : PhoneControlUiBridge {
+        phoneController = PhoneAgentController(
+            context = this,
+            configStore = viewModel.configStore,
+            uiBridge = object : PhoneControlUiBridge {
             override fun isActivityForeground(): Boolean = activityForeground
             override fun isMicMuted(): Boolean = viewModel.uiState.value.micMuted
             override fun onConfirmRequested(req: PhoneConfirmRequest) = viewModel.coordinator.showConfirmCard(req)
@@ -429,7 +467,9 @@ class MainActivity : AppCompatActivity() {
             override fun onStageBoardClose() = viewModel.coordinator.requestStageBoardClose()
             override fun onStagePromptRequested(req: StagePromptRequest, onSelected: (String?) -> Unit) =
                 viewModel.coordinator.onStagePromptRequested(req, onSelected)
-        })
+            },
+            memoryStore = viewModel.memoryStore
+        )
 
         audioEngine = NativeAudioEngine(this, object : AudioEngineListener {
             override fun onMicPcm16(pcm640: ByteArray, captureSamples: Long) {
@@ -497,9 +537,12 @@ class MainActivity : AppCompatActivity() {
             if (viewModel.uiState.value.isIdle) requestMicAndCall()
         }
         binding.btnIdleHistory.setOnClickListener {
-            OmniSheets.showHistorySheet(this, viewModel.historyStore) { session ->
-                viewModel.coordinator.replaySession(session)
-            }
+            OmniSheets.showHistorySheet(
+                activity = this,
+                historyStore = viewModel.historyStore,
+                onReplaySession = { session -> viewModel.coordinator.replaySession(session) },
+                onResumeSession = { session -> resumeSession(session) }
+            )
         }
         binding.btnIdleKeyboard.setOnClickListener { v ->
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -807,12 +850,31 @@ class MainActivity : AppCompatActivity() {
             },
             onOpenSetupWizard = { openSetupWizard() },
             onOpenHistory = {
-                OmniSheets.showHistorySheet(this, viewModel.historyStore) { session ->
-                    viewModel.coordinator.replaySession(session)
-                }
+                OmniSheets.showHistorySheet(
+                    activity = this,
+                    historyStore = viewModel.historyStore,
+                    onReplaySession = { session -> viewModel.coordinator.replaySession(session) },
+                    onResumeSession = { session -> resumeSession(session) }
+                )
             },
+            onOpenMemory = { openMemorySheet() },
             onOpenLogs = { OmniSheets.showDebugLogs(this, viewModel.debugLogs) }
         )
+    }
+
+    private fun openMemorySheet() {
+        OmniSheets.showMemorySheet(this, viewModel.memoryStore) {
+            AgentPromptBuilder.activeMemoryDigest = viewModel.memoryStore.buildPromptDigest()
+        }
+    }
+
+    private fun resumeSession(session: SavedSession) {
+        if (!viewModel.uiState.value.isIdle) {
+            toast("请先挂断当前通话再延续历史会话")
+            return
+        }
+        pendingResumeSession = session
+        requestMicAndCall()
     }
 
     private fun openPhoneControlSheet() {
@@ -863,10 +925,19 @@ class MainActivity : AppCompatActivity() {
     private fun beginLiveCall() {
         val cfg = viewModel.configStore.getSettings(viewModel.configStore.activeProviderId)
         val spec = ProviderCatalog.byId(cfg.providerId)
+        val resuming = pendingResumeSession
+        pendingResumeSession = null
+        AgentPromptBuilder.activeMemoryDigest = viewModel.memoryStore.buildPromptDigest()
+        AgentPromptBuilder.activeContinuationDigest = resuming?.let { UserMemoryStore.buildContinuationDigest(it) }.orEmpty()
         negotiatedVideo = null
         requirePlaybackAck = false
         phoneController.resetLoopGuard()
-        viewModel.coordinator.beginConnecting(cfg.providerId, cfg.model, viewModel.configStore.phoneControlEnabled)
+        viewModel.coordinator.beginConnecting(
+            providerId = cfg.providerId,
+            model = cfg.model,
+            phoneControlEnabled = viewModel.configStore.phoneControlEnabled,
+            seedSession = resuming
+        )
         LiveForegroundService.start(this, withScreen = false, status = "${spec.name} 实时通话中")
 
         val adapter = LiveProviderFactory.create(
@@ -1228,5 +1299,12 @@ class MainActivity : AppCompatActivity() {
         stagePromptOverlay.dismiss()
         hangUp()
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_AUTO_ACTION = "com.omnilive.app.EXTRA_AUTO_ACTION"
+        const val ACTION_START_CALL = "start_call"
+        const val ACTION_CLEAR_BG = "clear_background"
+        const val ACTION_START_VISION = "start_vision"
     }
 }

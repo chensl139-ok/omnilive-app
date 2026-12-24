@@ -7,17 +7,34 @@
 **Obsidian Titanium · Lumina 3.1 全双工实时多模态 AI 手机客户端（Android 原生 · iOS 原生 · Web PWA）**
 
 原生直连 **MOSS-Live / Gemini Live / OpenAI Realtime / 通义千问 Qwen-Omni / 豆包 Realtime / 自定义 WSS**  
-全新 3D 光学水晶图标 · **Lumina 3.1 流体声纹光球** · Phone Agent 3.0 确定性杀后台 & 点按精度 3.0 · 离线 KaTeX/Mermaid 交互白板 · 跨 App 灵动胶囊
+**硬件级 Keystore / Keychain 加密** · **跨引擎长期记忆 & 一键继续聊** · **Phone Agent 4.0（0.1 秒系统直调 & 跨页搜索框精准聚焦）** · **控制中心磁贴 / 桌面微件 / iPhone Action Button** · **Lumina 3.1 水晶声纹球**
 
-[![Version](https://img.shields.io/badge/release-v4.1.0-E5C98B?style=flat-square)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
+[![Version](https://img.shields.io/badge/release-v5.0.0-E5C98B?style=flat-square)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![Android](https://img.shields.io/badge/Android-Kotlin%20UDF%20APK-34D399?style=flat-square&logo=android&logoColor=white)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
 [![iOS](https://img.shields.io/badge/iOS-SwiftUI%20%2B%20ReplayKit%20IPA-60A5FA?style=flat-square&logo=apple&logoColor=white)](https://github.com/chensl139-ok/omnilive-app/releases/latest)
-[![Tests](https://img.shields.io/badge/Tests-114%20Passed-2DD4BF?style=flat-square)](#源码编译与自动化测试)
-[![Zero Key](https://img.shields.io/badge/Security-Zero%20Embedded%20API%20Keys-F59E0B?style=flat-square)](#安全与隐私说明)
+[![Tests](https://img.shields.io/badge/Tests-131%20Passed-2DD4BF?style=flat-square)](#源码编译与自动化测试)
+[![Zero Key](https://img.shields.io/badge/Security-Keystore%20%2F%20Keychain%20AES--256-F59E0B?style=flat-square)](#安全与隐私说明)
 
-[下载 v4.1.0 安装包 (Android APK / iOS IPA)](https://github.com/chensl139-ok/omnilive-app/releases/latest) · [图标与 Lumina 3.1 动效](#v410-品牌图标与-lumina-31-光学流体动效升级) · [实机视觉效果](#实机视觉与交互效果) · [v4.0 核心能力](#v400-极简旗舰界面--phone-agent-30-与点按精度-30) · [安装指南](#安装与使用指南)
+[下载 v5.0.0 安装包 (Android APK / iOS IPA)](https://github.com/chensl139-ok/omnilive-app/releases/latest) · [v5.0 旗舰升级](#v500-硬件加密--跨引擎长期记忆--phone-agent-40-与系统级直达) · [图标与 Lumina 3.1 动效](#v410-品牌图标与-lumina-31-光学流体动效升级) · [实机视觉效果](#实机视觉与交互效果) · [安装指南](#安装与使用指南)
 
 </div>
+
+---
+
+## v5.0.0 硬件加密 · 跨引擎长期记忆 · Phone Agent 4.0 与系统级直达
+
+- **硬件级密钥保险箱 & 全协议断线重连加固**：
+  - **Android Keystore AES-256-GCM（`SecureKeyVault`）** 与 **iOS Keychain（`KeychainSecretVault`）** 加密存储所有 API Key，升级覆盖安装时自动将旧版明文密钥无感迁移至硬件加密存储，磁盘零明文残留。
+  - OpenAI Realtime / Gemini Live / Qwen-Omni / 豆包全线同步 `socketReadyForMedia` 握手隔离门控、指数退避自动重连与首音延迟（TTFA）遥测。
+- **跨模型长期记忆 & 历史会话一键「继续聊」**：
+  - 本机私密结构化记忆库（`UserMemoryStore`），通话中对 AI 说「记住我清后台永远保留微信和支付宝」「我常用高德导航」自动调用 `memory_save` 入库（支持 `memory_forget` / `memory_list`），并在设置 →「我的记忆」中可视化增删、暂停与分类管理，跨 6 大实时模型自动生效。
+  - 会话历史归档新增 **「继续聊」** 按钮：一键加载历史上下文摘要与原有对话流，无缝衔接上次讨论。
+- **Phone Agent 4.0（0.1 秒原生系统直调 + 跨页假搜索框两阶段聚焦）**：
+  - 新增 5 项确定性 OS 原生工具：`phone_toggle_flashlight`（手电筒）、`phone_set_alarm`（闹钟）、`phone_set_timer`（倒计时）、`phone_set_volume`（媒体/闹钟/通话音量）、`phone_navigate`（高德/百度/系统地图一键导航；iOS 同步支持手电筒与苹果地图导航），绕过脆弱点屏，0.1 秒零误差直达。
+  - 攻克 HyperOS / 电商 App 假搜索栏点击后延迟弹出的痛点：`phone_input_text` 点击入口后智能轮询等待新页面真实 `EditText` 就绪再输入与提交。
+- **零摩擦系统级入口**：
+  - **Android**：新增下拉控制中心快捷磁贴（`OmniQuickTileService`）与曜石玻璃桌面微件（`OmniOrbWidgetProvider`，一键发起对话或安全清后台）。
+  - **iOS 16+**：内置 `AppIntents`（`StartOmniLiveCallIntent` / `StartOmniVisionIntent`），可直接绑定至 **iPhone Action Button 操作按钮、锁屏快捷组件与 Siri 语音指令**。
 
 ---
 
@@ -160,24 +177,24 @@ flowchart TB
 
 ### 方式一：直接下载安装包（推荐）
 
-前往 [**GitHub Releases**](https://github.com/chensl139-ok/omnilive-app/releases/latest) 下载 `v4.1.0` 最新版本：
+前往 [**GitHub Releases**](https://github.com/chensl139-ok/omnilive-app/releases/latest) 下载 `v5.0.0` 最新版本：
 
-1. **Android 手机**：下载 `OmniLive-android-v4.1.0.apk` 直接安装。
-   - 打开 App → 点击右上角设置填入你的 API Key 并一键测速（内置「环境检查 / 会话历史 / 协议日志」快捷入口）。
-   - 如需跨 App 灵动胶囊、圈画提问与 Phone Agent 3.0 操控/杀后台，按提示开启系统无障碍中的 **「OmniLive AI 手机操控服务」**。
-   - 轻点居中 Lumina 3.1 水晶光球、「开始对话」大胶囊或任意 2×2 核心场景卡即可开始实时对话、白板讲题、清后台或操控手机。
-2. **iPhone（iOS 16+）**：下载 `OmniLive-ios-v4.1.0-unsigned.ipa`。
+1. **Android 手机**：下载 `OmniLive-android-v5.0.0.apk` 直接安装。
+   - 打开 App → 点击右上角设置填入你的 API Key 并一键测速（通过 Android Keystore AES-256-GCM 硬件加密存储；内置「环境检查 / 我的记忆 / 会话历史 / 协议日志」快捷入口）。
+   - 如需跨 App 灵动胶囊、圈画提问与 Phone Agent 4.0 操控/杀后台，按提示开启系统无障碍中的 **「OmniLive AI 手机操控服务」**。
+   - 支持从下拉控制中心添加 **「OmniLive 对话」磁贴**，或在桌面添加 **曜石玻璃快捷微件**，一键发起对话或安全清后台。
+2. **iPhone（iOS 16+）**：下载 `OmniLive-ios-v5.0.0-unsigned.ipa`。
    - 使用 **Sideloadly / AltStore / 爱思助手** 签入个人 Apple ID 安装到手机，或在 macOS Xcode 中打开 `ios-app/OmniLive.xcodeproj` 真机运行。
-   - 同步支持极简曜石首页、全双工蓝牙通话、离线 KaTeX/Mermaid 交互白板、圈画提问、历史归档、实时 H.264 镜头推流与 ReplayKit 全屏广播。
+   - 同步支持 Apple Keychain 硬件加密、长期记忆管理、历史会话一键「继续聊」、手电筒/苹果地图直调、离线 KaTeX/Mermaid 白板、实时 H.264 镜头推流、ReplayKit 全屏广播以及 **iPhone Action Button / Siri AppIntents 直达**。
 
 ### 方式二：源码编译与自动化测试
 
 ```bash
-# Android 原生（Kotlin + UDF/MVVM + Phone Agent 3.0 + 79 项 JUnit/MockWS 单测）
+# Android 原生（Kotlin + UDF/MVVM + Phone Agent 4.0 + 90 项 JUnit/MockWS 单测）
 cd android-app
 ./gradlew testDebugUnitTest assembleDebug
 
-# iOS 原生 Core（Swift + CallSessionStore + 24 项自动化验证）
+# iOS 原生 Core（Swift + KeychainVault + UserMemoryStore + 30 项自动化验证）
 cd ios-app
 swift run OmniLiveCoreVerify
 brew install xcodegen && xcodegen generate && ./build-ipa.sh
@@ -191,6 +208,6 @@ chmod +x start.sh && ./start.sh
 
 ## 安全与隐私说明
 
-- **零硬编码密钥（Zero Embedded Keys）**：本仓库源码以及所有公开发布的 `.apk` / `.ipa` 安装包均**不包含任何 API Key**；所有密钥由用户在设备端自行填写，仅保存在本机 `SharedPreferences` / iOS `UserDefaults`。
+- **零硬编码密钥 & 硬件级落盘加密**：本仓库源码以及所有公开发布的 `.apk` / `.ipa` 安装包均**不包含任何 API Key**；用户在本机填写的密钥自动经由 **Android Keystore AES-256-GCM** 或 **iOS Keychain** 硬件加密存储，旧版升级自动无感加密迁移。
 - **发包全量扫描审计**：每次构建与发布均会对 Git 变更以及拆包后的 APK/IPA 二进制产物执行关键字审计，确保凭据零泄露。
 - **操控硬安全红线**：内置 `PhoneSafetyGuard` 支付/充值/密码/删号硬护栏、`PasteGuard` 剪贴板防污染保护与口头「停」/悬浮「急停」秒停机制。

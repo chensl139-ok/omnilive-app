@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -43,6 +44,10 @@ class OpenAiRealtimeAdapter(
     private val providerRate = settings.sampleRate.takeIf { it > 0 } ?: 24000
     @Volatile private var currentRunId = "oai-1"
     @Volatile private var readyEmitted = false
+    @Volatile private var socketReadyForMedia = false
+    @Volatile private var reconnectAttempt = 0
+    @Volatile private var lastTurnRequestMs = 0L
+    @Volatile private var ttfaLoggedForRun = ""
 
     override fun connect() {
         if (settings.apiKey.isBlank()) {
@@ -54,6 +59,14 @@ class OpenAiRealtimeAdapter(
             listener.onError("missing_url", "请先填写自定义 WebSocket URL。")
             return
         }
+        reconnectAttempt = 0
+        openSocket()
+    }
+
+    private fun openSocket() {
+        if (closed.get()) return
+        socketReadyForMedia = false
+        val base = settings.wsUrl.ifBlank { "wss://api.openai.com/v1/realtime" }.trim()
         val model = settings.model.ifBlank { "gpt-realtime" }
         val params = mutableListOf<String>()
         if (model.isNotBlank() && model != "custom") {
@@ -80,23 +93,50 @@ class OpenAiRealtimeAdapter(
 
         ws = client.newWebSocket(reqBuilder.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 sendSessionUpdate(webSocket)
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = handleEvent(text)
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== ws) return
+                handleEvent(text)
+            }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
+                val code = response?.code
+                val retryable = code == null || code in setOf(429, 500, 502, 503, 504)
+                if (readyEmitted && retryable && scheduleReconnect(t.message ?: "HTTP $code")) return
                 if (!closed.get()) {
-                    val msg = "连接失败: ${response?.code ?: ""} ${t.message ?: ""}"
+                    val msg = "连接失败: ${code ?: ""} ${t.message ?: ""}"
                     listener.onError("realtime_error", msg)
                     listener.onStatusChanged("closed", msg)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!closed.get()) listener.onStatusChanged("closed", "连接已断开 ($code)")
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
+                if (!closed.get()) {
+                    if (readyEmitted && code != 1000 && scheduleReconnect("code $code")) return
+                    listener.onStatusChanged("closed", "连接已断开 ($code)")
+                }
             }
         })
+    }
+
+    private fun scheduleReconnect(reason: String): Boolean {
+        if (reconnectAttempt >= 3 || closed.get()) return false
+        reconnectAttempt++
+        val waitMs = MossLiveAdapter.backoffDelayMs(reconnectAttempt)
+        listener.onDebugLog("sys", "ws.reconnect", "attempt=$reconnectAttempt/3 wait=${waitMs}ms ($reason)")
+        listener.onStatusChanged("reconnecting", "网络波动，正在自动重连 ($reconnectAttempt/3)...")
+        scope.launch {
+            delay(waitMs)
+            if (!closed.get()) openSocket()
+        }
+        return true
     }
 
     private fun sendSessionUpdate(sock: WebSocket) {
@@ -132,19 +172,20 @@ class OpenAiRealtimeAdapter(
         sock.send(JSONObject().put("type", "session.update").put("session", sess).toString())
         listener.onDebugLog("out", "session.update", "mode=$apiMode voice=$voice")
 
-        if (!readyEmitted) {
-            readyEmitted = true
-            listener.onSessionReady(
-                SessionReadyInfo(
-                    providerId = providerId,
-                    sessionId = "rt-${UUID.randomUUID().toString().take(8)}",
-                    outputSampleRate = providerRate,
-                    negotiatedVideo = null,
-                    requirePlaybackAck = false
-                )
+        val wasReconnect = readyEmitted
+        readyEmitted = true
+        socketReadyForMedia = true
+        reconnectAttempt = 0
+        listener.onSessionReady(
+            SessionReadyInfo(
+                providerId = providerId,
+                sessionId = "rt-${UUID.randomUUID().toString().take(8)}",
+                outputSampleRate = providerRate,
+                negotiatedVideo = null,
+                requirePlaybackAck = false
             )
-            listener.onStatusChanged("ready", "Realtime 会话已就绪")
-        }
+        )
+        listener.onStatusChanged("ready", if (wasReconnect) "已自动重连恢复通话" else "Realtime 会话已就绪")
     }
 
     private fun handleEvent(raw: String) {
@@ -158,7 +199,10 @@ class OpenAiRealtimeAdapter(
                 listener.onAudioStop(currentRunId, currentRunId, "speech_started", false)
                 listener.onStatusChanged("listening", "正在聆听...")
             }
-            "input_audio_buffer.speech_stopped" -> listener.onStatusChanged("thinking", "思考中...")
+            "input_audio_buffer.speech_stopped" -> {
+                lastTurnRequestMs = System.currentTimeMillis()
+                listener.onStatusChanged("thinking", "思考中...")
+            }
             "conversation.item.input_audio_transcription.completed" ->
                 listener.onTranscript("user", ev.optString("transcript"), "replace", true, "u:${ev.optString("item_id")}")
             "response.created" ->
@@ -166,6 +210,11 @@ class OpenAiRealtimeAdapter(
             "response.audio.delta", "response.output_audio.delta" -> {
                 val delta = ev.optString("delta")
                 if (delta.isNotEmpty()) {
+                    if (lastTurnRequestMs > 0L && ttfaLoggedForRun != currentRunId) {
+                        val ttfa = (System.currentTimeMillis() - lastTurnRequestMs).coerceIn(0L, 60000L)
+                        ttfaLoggedForRun = currentRunId
+                        listener.onDebugLog("sys", "ttfa", "${ttfa}ms")
+                    }
                     val pcm = Base64.getDecoder().decode(delta)
                     listener.onStatusChanged("speaking", "AI 回复中...")
                     listener.onAudioChunk(pcm, providerRate, ev.optString("response_id", currentRunId), ev.optString("item_id", currentRunId), UUID.randomUUID().toString().take(8), false)
@@ -230,14 +279,15 @@ class OpenAiRealtimeAdapter(
     }
 
     override fun sendAudioPcm16(pcm16k: ByteArray) {
-        if (closed.get() || pcm16k.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || pcm16k.isEmpty()) return
         val up = PcmResampler.resampleMonoPcm16(pcm16k, 16000, providerRate)
         ws?.send(JSONObject().put("type", "input_audio_buffer.append").put("audio", Base64.getEncoder().encodeToString(up)).toString())
     }
 
     override fun sendText(text: String) {
         val clean = text.trim()
-        if (closed.get() || clean.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || clean.isEmpty()) return
+        lastTurnRequestMs = System.currentTimeMillis()
         ws?.send(JSONObject().put("type", "conversation.item.create").put(
             "item", JSONObject().put("type", "message").put("role", "user")
                 .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", clean)))

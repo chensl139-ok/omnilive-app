@@ -122,6 +122,64 @@ public enum IosPhoneToolCatalog {
             mossExecMode: "sync",
             readOnly: false
         ),
+        ToolDef(
+            name: "phone_toggle_flashlight",
+            description: "直接开关 iPhone 背部手电筒（0.05秒原生硬件直调）。",
+            parameters: [
+                "type": "object",
+                "properties": ["enabled": ["type": "boolean", "description": "true 打开手电筒，false 关闭手电筒"]],
+                "required": ["enabled"]
+            ],
+            mossExecMode: "sync",
+            readOnly: false
+        ),
+        ToolDef(
+            name: "phone_navigate",
+            description: "直接拉起苹果地图或高德地图发起前往指定目的地的导航。",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "destination": ["type": "string", "description": "目的地名称或地址"],
+                    "mode": ["type": "string", "enum": ["driving", "walking", "transit"], "description": "出行方式，默认 driving"]
+                ],
+                "required": ["destination"]
+            ],
+            mossExecMode: "async_effect",
+            readOnly: false
+        ),
+        // === OmniLive v5.0 Local Long-Term User Memory Tools ===
+        ToolDef(
+            name: "memory_save",
+            description: "将用户的长期偏好、日常习惯、个人事实或控机规则保存到本机私密记忆库，跨会话生效。",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "category": ["type": "string", "enum": ["preference", "app_rule", "habit", "fact"], "description": "分类：preference / app_rule / habit / fact"],
+                    "content": ["type": "string", "description": "简洁清晰的记忆条目"]
+                ],
+                "required": ["content"]
+            ],
+            mossExecMode: "sync",
+            readOnly: false
+        ),
+        ToolDef(
+            name: "memory_forget",
+            description: "按关键词从本机长期记忆库中删除条目。",
+            parameters: [
+                "type": "object",
+                "properties": ["keyword": ["type": "string", "description": "要删除记忆的关键词"]],
+                "required": ["keyword"]
+            ],
+            mossExecMode: "sync",
+            readOnly: false
+        ),
+        ToolDef(
+            name: "memory_list",
+            description: "查看当前本机已保存的长期记忆条目列表。",
+            parameters: ["type": "object", "properties": [:]],
+            mossExecMode: "sync",
+            readOnly: true
+        ),
         // === OmniLive v3.0.0 Mossdive Interactive Stage Tools ===
         ToolDef(
             name: "stage_show_board",
@@ -179,7 +237,7 @@ public enum IosPhoneToolCatalog {
     ]
 
     private static func filteredTools(includePhoneTools: Bool) -> [ToolDef] {
-        includePhoneTools ? canonicalTools : canonicalTools.filter { $0.name.hasPrefix("stage_") }
+        includePhoneTools ? canonicalTools : canonicalTools.filter { $0.name.hasPrefix("stage_") || $0.name.hasPrefix("memory_") }
     }
 
     public static func mossToolsJson(includePhoneTools: Bool = true) -> [[String: Any]] {

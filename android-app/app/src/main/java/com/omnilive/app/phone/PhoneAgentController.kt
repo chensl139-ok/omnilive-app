@@ -11,6 +11,8 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.omnilive.app.model.AppConfigStore
+import com.omnilive.app.model.UserMemoryStore
+import com.omnilive.app.providers.AgentPromptBuilder
 import com.omnilive.app.stage.ScreenAnnotation
 import com.omnilive.app.stage.StagePromptRequest
 import com.omnilive.app.stage.VoiceIntentParser
@@ -77,12 +79,14 @@ data class TextMatchCandidate(
 class PhoneAgentController(
     private val context: Context,
     private val configStore: AppConfigStore,
-    private val uiBridge: PhoneControlUiBridge
+    private val uiBridge: PhoneControlUiBridge,
+    private val memoryStore: UserMemoryStore = UserMemoryStore(context)
 ) {
     private val pendingConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val pendingStagePrompts = ConcurrentHashMap<String, Pair<StagePromptRequest, CompletableDeferred<String?>>>()
     private val execMutex = Mutex()
     private val lifecycleEngine = AppLifecycleEngine(context)
+    private val systemExecutor = SystemActionExecutor(context)
     private val loopGuard = AgentLoopGuard()
     @Volatile private var activePhoneExecution = false
     @Volatile private var activeRunActionId: String? = null
@@ -104,11 +108,19 @@ class PhoneAgentController(
         "phone_list_apps",
         "phone_kill_app",
         "phone_clear_background",
+        "phone_toggle_flashlight",
+        "phone_set_alarm",
+        "phone_set_timer",
+        "phone_set_volume",
+        "phone_navigate",
         "phone_get_screen",
         "phone_zoom",
         "phone_wait",
         "phone_swipe",
         "phone_copy_text",
+        "memory_save",
+        "memory_forget",
+        "memory_list",
         "stage_show_board",
         "stage_update_board",
         "stage_close_board",
@@ -125,7 +137,10 @@ class PhoneAgentController(
         "stage_show_board",
         "stage_update_board",
         "stage_close_board",
-        "stage_prompt_user"
+        "stage_prompt_user",
+        "memory_save",
+        "memory_forget",
+        "memory_list"
     )
 
     fun hasPendingConfirmation(): Boolean = pendingConfirmations.isNotEmpty()
@@ -272,6 +287,14 @@ class PhoneAgentController(
         }
         "phone_open_url" -> "打开链接：${args.optString("url").take(50)}"
         "phone_copy_text" -> "复制到剪贴板：「${args.optString("text").take(28)}」"
+        "phone_toggle_flashlight" -> if (args.optBoolean("enabled", true)) "打开手机手电筒" else "关闭手机手电筒"
+        "phone_set_alarm" -> "设定 %02d:%02d 闹钟".format(args.optInt("hour", 8).coerceIn(0, 23), args.optInt("minute", 0).coerceIn(0, 59))
+        "phone_set_timer" -> "启动 ${SystemActionExecutor.formatDuration(args.optInt("seconds", 60).coerceAtLeast(5))} 倒计时"
+        "phone_set_volume" -> "调节音量至 ${args.optInt("percent", 50).coerceIn(0, 100)}%"
+        "phone_navigate" -> "导航前往：${args.optString("destination").take(26)}"
+        "memory_save" -> "记住偏好：「${args.optString("content").take(26)}」"
+        "memory_forget" -> "忘掉记忆：「${args.optString("keyword").take(24)}」"
+        "memory_list" -> "查看本机长期记忆"
         "stage_show_board" -> "展开 AI 白板：「${args.optString("title", "交互白板").take(24)}」"
         "stage_update_board" -> "更新 AI 白板内容"
         "stage_close_board" -> "关闭 AI 白板"
@@ -405,7 +428,7 @@ class PhoneAgentController(
             val runId = UUID.randomUUID().toString().take(8)
             activeRunActionId = runId
             activePhoneExecution = true
-            log(toolName, summary, "running", "Phone Agent 3.0 执行中...", actionId = runId)
+            log(toolName, summary, "running", "Phone Agent 4.0 执行中...", actionId = runId)
             try {
                 when (toolName) {
                     "phone_open_app" -> execOpenApp(args.optString("app_name"), summary)
@@ -414,6 +437,31 @@ class PhoneAgentController(
                     "phone_list_apps" -> execListApps(args, summary)
                     "phone_open_url" -> execOpenUrl(args.optString("url"), summary)
                     "phone_copy_text" -> execCopyText(args.optString("text"), summary)
+                    "phone_toggle_flashlight" -> {
+                        val r = systemExecutor.toggleFlashlight(args.optBoolean("enabled", true))
+                        log(toolName, summary, if (r.optBoolean("ok")) "done" else "error", r.optString("message"))
+                        r
+                    }
+                    "phone_set_alarm" -> {
+                        val r = systemExecutor.setAlarm(args.optInt("hour", 8), args.optInt("minute", 0), args.optString("label"))
+                        log(toolName, summary, if (r.optBoolean("ok")) "done" else "error", r.optString("message"))
+                        r
+                    }
+                    "phone_set_timer" -> {
+                        val r = systemExecutor.setTimer(args.optInt("seconds", 60), args.optString("label"))
+                        log(toolName, summary, if (r.optBoolean("ok")) "done" else "error", r.optString("message"))
+                        r
+                    }
+                    "phone_set_volume" -> {
+                        val r = systemExecutor.setVolume(args.optString("stream", "music"), args.optInt("percent", 50))
+                        log(toolName, summary, if (r.optBoolean("ok")) "done" else "error", r.optString("message"))
+                        r
+                    }
+                    "phone_navigate" -> {
+                        val r = systemExecutor.navigate(args.optString("destination"), args.optString("mode", "driving"))
+                        log(toolName, summary, if (r.optBoolean("ok")) "done" else "error", r.optString("message"))
+                        r
+                    }
                     "phone_key" -> execKey(args, summary)
                     "phone_tap_text" -> execTapText(args, summary)
                     "phone_tap_sequence" -> execTapSequence(args, summary)
@@ -497,6 +545,46 @@ class PhoneAgentController(
                     log(toolName, summary, "done", "选择：$picked")
                     JSONObject().put("ok", true).put("selected", picked).put("message", "用户选择了：「$picked」，请按该选择继续。")
                 }
+            }
+            "memory_save" -> {
+                val cat = args.optString("category", "preference")
+                val content = args.optString("content").trim()
+                if (content.isEmpty()) {
+                    JSONObject().put("ok", false).put("message", "记忆内容不能为空")
+                } else {
+                    val item = memoryStore.saveMemory(cat, content)
+                    AgentPromptBuilder.activeMemoryDigest = memoryStore.buildPromptDigest()
+                    log(toolName, summary, "done", "[${item.categoryLabel()}] ${item.content}")
+                    JSONObject()
+                        .put("ok", true)
+                        .put("id", item.id)
+                        .put("category", item.categoryLabel())
+                        .put("content", item.content)
+                        .put("message", "已记入本机长期记忆（${item.categoryLabel()}）：${item.content}")
+                }
+            }
+            "memory_forget" -> {
+                val kw = args.optString("keyword").trim()
+                val removed = memoryStore.forgetByKeyword(kw)
+                AgentPromptBuilder.activeMemoryDigest = memoryStore.buildPromptDigest()
+                log(toolName, summary, "done", "removed=$removed")
+                JSONObject()
+                    .put("ok", true)
+                    .put("removed_count", removed)
+                    .put("message", if (removed > 0) "已从本机记忆中忘掉 $removed 条与「$kw」相关的内容。" else "未找到包含「$kw」的记忆。")
+            }
+            "memory_list" -> {
+                val active = memoryStore.listEnabled()
+                val arr = JSONArray()
+                active.forEach { m ->
+                    arr.put(JSONObject().put("id", m.id).put("category", m.categoryLabel()).put("content", m.content))
+                }
+                log(toolName, summary, "done", "count=${active.size}")
+                JSONObject()
+                    .put("ok", true)
+                    .put("count", active.size)
+                    .put("memories", arr)
+                    .put("message", if (active.isEmpty()) "当前本机暂无长期记忆。" else "当前共有 ${active.size} 条长期记忆。")
             }
             else -> JSONObject().put("ok", false).put("message", "未知 Stage 工具: $toolName")
         }
@@ -1561,24 +1649,39 @@ class PhoneAgentController(
         val clearFirst = args.optBoolean("clear_first", false)
         val submit = args.optBoolean("submit", false)
 
-        // Optional: automatically tap target input field first (e.g., Settings "搜索系统设置项"!)
-        if (targetField.isNotEmpty()) {
+        // Two-stage focus-transition for fake search bars (HyperOS Settings, Taobao, WeChat, etc.):
+        // 1) Tap targetField (or auto-locate on-screen search bar if no editable field exists yet)
+        // 2) Poll up to 1,250ms for the newly launched SearchActivity / EditText to receive input focus!
+        val needsFieldTap = targetField.isNotEmpty() || !svc.hasEditableField()
+        if (needsFieldTap) {
+            val kws = buildList {
+                if (targetField.isNotEmpty()) add(targetField)
+                addAll(listOf("搜索系统设置项", "搜索", "search", "查找"))
+            }
             val fieldHit = svc.findNodeByMatchers(
-                textKeywords = listOf(targetField, "搜索系统设置项", "搜索", "search"),
+                textKeywords = kws,
                 resourceIdHints = listOf("search_src_text", "search_bar", "search_input", "edit_text", "et_search", "input", "inputarea")
             )
+            var tappedField = false
             if (fieldHit != null) {
-                svc.clickNodeOrCenter(fieldHit)
-                delay(550L)
-            } else {
+                tappedField = svc.clickNodeOrCenter(fieldHit)
+            } else if (targetField.isNotEmpty()) {
                 val pool = mutableListOf<Triple<String, Float, Float>>()
                 lastOcrTokens.forEach { pool.add(Triple(it.text, it.rx, it.ry)) }
                 lastMarks.filter { it.kind == "ui" && !it.label.startsWith("图标") }
                     .forEach { pool.add(Triple(it.label, it.rx, it.ry)) }
                 val (picked, _) = selectBestTextCandidate(targetField, pool)
                 if (picked != null) {
-                    svc.tapNormalized(picked.rx, picked.ry)
-                    delay(550L)
+                    tappedField = svc.tapNormalized(picked.rx, picked.ry)
+                }
+            }
+            if (tappedField) {
+                // Poll for Activity transition + EditText focus up to 1,250ms (HyperOS SearchActivity takes ~450-850ms!)
+                var waited = 0L
+                while (waited < 1250L) {
+                    delay(150L)
+                    waited += 150L
+                    if (svc.hasEditableField()) break
                 }
             }
         }
@@ -2011,6 +2114,76 @@ class PhoneAgentController(
                 ).put("required", JSONArray().put("text")),
                 "sync", false
             ),
+            // === Phone Agent 4.0 Native Deterministic OS System Tools (0.1s Zero-Flakiness) ===
+            ToolSpec(
+                "phone_toggle_flashlight",
+                "直接开关手机背部手电筒（0.05秒原生硬件直调，无需下拉通知栏）。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("enabled", JSONObject().put("type", "boolean").put("description", "true 打开手电筒，false 关闭手电筒"))
+                ).put("required", JSONArray().put("enabled")),
+                "sync", false
+            ),
+            ToolSpec(
+                "phone_set_alarm",
+                "直接调用系统时钟设定闹钟（24小时制，0.1秒完成）。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("hour", JSONObject().put("type", "integer").put("description", "小时 0~23"))
+                    .put("minute", JSONObject().put("type", "integer").put("description", "分钟 0~59"))
+                    .put("label", JSONObject().put("type", "string").put("description", "可选闹钟备注，如「起床」「开会」"))
+                ).put("required", JSONArray().put("hour").put("minute")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_set_timer",
+                "直接调用系统时钟启动倒计时（如泡面 3 分钟 = 180 秒）。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("seconds", JSONObject().put("type", "integer").put("description", "倒计时总秒数（5~86400）"))
+                    .put("label", JSONObject().put("type", "string").put("description", "可选倒计时备注"))
+                ).put("required", JSONArray().put("seconds")),
+                "async_effect", false
+            ),
+            ToolSpec(
+                "phone_set_volume",
+                "精确调节手机媒体/闹钟/通话/铃声音量百分比。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("stream", JSONObject().put("type", "string").put("enum", JSONArray().put("music").put("alarm").put("call").put("ring")).put("description", "音量通道，默认 music"))
+                    .put("percent", JSONObject().put("type", "integer").put("description", "目标音量百分比 0~100"))
+                ).put("required", JSONArray().put("percent")),
+                "sync", false
+            ),
+            ToolSpec(
+                "phone_navigate",
+                "直接拉起高德/百度/系统地图发起前往指定目的地的路线导航。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("destination", JSONObject().put("type", "string").put("description", "目的地名称或地址"))
+                    .put("mode", JSONObject().put("type", "string").put("enum", JSONArray().put("driving").put("walking").put("transit").put("cycling")).put("description", "出行方式，默认 driving"))
+                ).put("required", JSONArray().put("destination")),
+                "async_effect", false
+            ),
+            // === OmniLive v5.0 Long-Term Local User Memory Tools ===
+            ToolSpec(
+                "memory_save",
+                "将用户的长期偏好、日常习惯、个人事实或控机规则（如「清后台永远保留微信和钉钉」「导航优先用高德」）保存到本机私密记忆库，跨会话生效。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("category", JSONObject().put("type", "string").put("enum", JSONArray().put("preference").put("app_rule").put("habit").put("fact")).put("description", "分类：preference 偏好 / app_rule 控机规则 / habit 习惯 / fact 事实"))
+                    .put("content", JSONObject().put("type", "string").put("description", "简洁清晰的记忆条目（不超过 120 字）"))
+                ).put("required", JSONArray().put("content")),
+                "sync", false
+            ),
+            ToolSpec(
+                "memory_forget",
+                "按关键词从本机长期记忆库中删除用户要求遗忘的条目。",
+                JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("keyword", JSONObject().put("type", "string").put("description", "要删除记忆的关键词"))
+                ).put("required", JSONArray().put("keyword")),
+                "sync", false
+            ),
+            ToolSpec(
+                "memory_list",
+                "查询当前本机已保存的长期记忆条目列表。",
+                JSONObject().put("type", "object").put("properties", JSONObject()),
+                "sync", true
+            ),
             // === OmniLive v3.0.0 Mossdive Stage & Bidirectional Visual Teaching Tools ===
             ToolSpec(
                 "stage_show_board",
@@ -2080,7 +2253,7 @@ class PhoneAgentController(
 
         private fun filteredSpecs(includePhoneTools: Boolean): List<ToolSpec> =
             if (includePhoneTools) canonicalSpecs()
-            else canonicalSpecs().filter { it.name.startsWith("stage_") }
+            else canonicalSpecs().filter { it.name.startsWith("stage_") || it.name.startsWith("memory_") }
 
         fun mossToolsJson(includePhoneTools: Boolean = true): JSONArray = JSONArray().apply {
             for (t in filteredSpecs(includePhoneTools)) {

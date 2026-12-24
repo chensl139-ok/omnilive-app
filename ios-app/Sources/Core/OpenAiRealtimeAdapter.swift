@@ -10,6 +10,7 @@ public final class OpenAiRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var closed = false
+    private var socketReadyForMedia = false
     private let apiMode: String
     private let providerRate: Int
     private var currentRunId = "oai-1"
@@ -96,6 +97,7 @@ public final class OpenAiRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
         if !inst.isEmpty { sessObj["instructions"] = inst }
         sessObj["tools"] = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: phoneControlEnabled)
         sendJson(["type": "session.update", "session": sessObj])
+        socketReadyForMedia = true
 
         delegate?.onSessionReady(SessionReadyInfo(
             providerId: providerId,
@@ -189,14 +191,14 @@ public final class OpenAiRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
     }
 
     public func sendAudioPcm16(_ pcm16k: Data) {
-        guard !closed, !pcm16k.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !pcm16k.isEmpty else { return }
         let up = PcmResampler.resampleMonoPcm16(pcm16k, from: 16000, to: providerRate)
         sendJson(["type": "input_audio_buffer.append", "audio": up.base64EncodedString()])
     }
 
     public func sendText(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !clean.isEmpty else { return }
         sendJson(["type": "conversation.item.create", "item": ["type": "message", "role": "user", "content": [["type": "input_text", "text": clean]]]])
         sendJson(["type": "response.create"])
         delegate?.onTranscript(role: "user", text: clean, mode: "replace", final: true, key: "u:\(UUID().uuidString.prefix(6))")
@@ -216,6 +218,7 @@ public final class OpenAiRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
 
     public func close() {
         closed = true
+        socketReadyForMedia = false
         task?.cancel(with: .normalClosure, reason: nil)
         session?.invalidateAndCancel()
     }

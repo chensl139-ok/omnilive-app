@@ -10,6 +10,7 @@ public final class QwenOmniAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var closed = false
+    private var socketReadyForMedia = false
     private var audioChunksSent = 0
     private var currentRunId = "qwen-1"
 
@@ -56,6 +57,7 @@ public final class QwenOmniAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
         if !inst.isEmpty { sessObj["instructions"] = inst }
         sessObj["tools"] = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: phoneControlEnabled)
         sendJson(["event_id": "ev-\(UUID().uuidString.prefix(8))", "type": "session.update", "session": sessObj])
+        socketReadyForMedia = true
 
         delegate?.onSessionReady(SessionReadyInfo(
             providerId: providerId,
@@ -146,13 +148,13 @@ public final class QwenOmniAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
     }
 
     public func sendAudioPcm16(_ pcm16k: Data) {
-        guard !closed, !pcm16k.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !pcm16k.isEmpty else { return }
         audioChunksSent += 1
         sendJson(["event_id": "aud-\(UUID().uuidString.prefix(8))", "type": "input_audio_buffer.append", "audio": pcm16k.base64EncodedString()])
     }
 
     public func sendVideoJpeg(_ jpegData: Data) {
-        guard !closed, !jpegData.isEmpty, audioChunksSent > 0 else { return }
+        guard !closed, socketReadyForMedia, !jpegData.isEmpty, audioChunksSent > 0 else { return }
         sendJson(["event_id": "img-\(UUID().uuidString.prefix(8))", "type": "input_image_buffer.append", "image": jpegData.base64EncodedString()])
     }
 
@@ -175,6 +177,7 @@ public final class QwenOmniAdapter: NSObject, LiveProviderAdapter, URLSessionWeb
 
     public func close() {
         closed = true
+        socketReadyForMedia = false
         task?.cancel(with: .normalClosure, reason: nil)
         session?.invalidateAndCancel()
     }

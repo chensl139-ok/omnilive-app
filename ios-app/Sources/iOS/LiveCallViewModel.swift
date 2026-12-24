@@ -53,10 +53,11 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     public let configStore = AppConfigStore()
     public let historyStore = SessionHistoryStore()
     public let presetStore = QuickPresetStore()
+    public let memoryStore = UserMemoryStore()
     public let audioEngine = NativeAudioEngine()
     public let cameraEngine = CameraEngine()
     public let screenBroadcast = ScreenBroadcastManager()
-    public lazy var phoneController = IosPhoneController(configStore: configStore)
+    public lazy var phoneController = IosPhoneController(configStore: configStore, memoryStore: memoryStore)
 
     private var activeAdapter: LiveProviderAdapter?
     private var negotiatedVideo: NegotiatedVideo?
@@ -67,6 +68,7 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     private var lastAudioUsageSec: Double = 0
     private var lastVideoUsageSec: Double = 0
     private var pendingPreset: QuickPreset?
+    private var pendingResumeSession: SavedSession?
     private var cancellables = Set<AnyCancellable>()
 
     public init() {
@@ -74,10 +76,26 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         configStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         historyStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         presetStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        memoryStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         audioEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         cameraEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         screenBroadcast.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
         phoneController.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .omniLiveQuickAction)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                guard let self = self, let action = note.object as? String else { return }
+                switch action {
+                case "start_call":
+                    if self.callState == "idle" { self.startCall() }
+                case "start_vision":
+                    let visionPreset = QuickPreset(id: "intent_vision", emoji: "📷", title: "实时视觉", subtitle: "", actionType: "camera", promptText: "", builtIn: true)
+                    self.runPreset(visionPreset) {}
+                default:
+                    break
+                }
+            }
+            .store(in: &cancellables)
         phoneController.onStageBoardShow = { [weak self] title, md, mode in
             guard let self = self else { return }
             self.sessionStore.applyStageBoardShow(title: title, markdown: md, mode: mode)
@@ -271,6 +289,15 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
         bannerText = "历史会话 · \(session.providerName) · \(session.messages.count) 条记录"
     }
 
+    public func resumeSession(_ session: SavedSession) {
+        guard callState == "idle" else {
+            showToast("请先挂断当前通话再延续历史会话")
+            return
+        }
+        pendingResumeSession = session
+        startCall()
+    }
+
     public func returnToLaunchpad() {
         showingTranscriptStage = false
         bannerText = ""
@@ -353,12 +380,26 @@ public final class LiveCallViewModel: ObservableObject, LiveAdapterDelegate, Nat
     }
 
     private func beginCall(with cfg: ProviderSettings) {
+        let resuming = pendingResumeSession
+        pendingResumeSession = nil
+        AgentPromptBuilder.activeMemoryDigest = memoryStore.buildPromptDigest()
+        AgentPromptBuilder.activeContinuationDigest = resuming.map { UserMemoryStore.buildContinuationDigest(from: $0) } ?? ""
+
         callState = "connecting"
         orbState = "connecting"
-        statusText = "正在连接 \(activeSpec.name)..."
-        bannerText = ""
-        transcripts.removeAll()
-        showingTranscriptStage = false
+        if let prev = resuming {
+            statusText = "正在延续上次对话 · 连接 \(activeSpec.name)..."
+            transcripts = prev.messages.map {
+                TranscriptItem(id: $0.id, role: $0.role, text: $0.text, isFinal: true, timeLabel: $0.tsText, status: $0.status, detail: $0.detail)
+            }
+            showingTranscriptStage = !transcripts.isEmpty
+            bannerText = "已载入历史上下文 · \(prev.previewTitle)"
+        } else {
+            statusText = "正在连接 \(activeSpec.name)..."
+            bannerText = ""
+            transcripts.removeAll()
+            showingTranscriptStage = false
+        }
         currentSessionId = String(UUID().uuidString.prefix(12))
         callStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         lastAudioUsageSec = 0

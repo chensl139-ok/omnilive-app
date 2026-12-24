@@ -9,6 +9,7 @@ public final class DoubaoRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var closed = false
+    private var socketReadyForMedia = false
     private let sessionId = UUID().uuidString
     private var turnSeq = 0
     private var currentRunId = "doubao-1"
@@ -77,19 +78,24 @@ public final class DoubaoRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
         }
         switch frame.eventId {
         case 50: // ConnectionStarted -> StartSession(100)
+            let sysRole = AgentPromptBuilder.buildInstructions(
+                baseInstructions: settings.instructions.isEmpty ? "你是自然热情的中文助手。" : settings.instructions,
+                phoneControlEnabled: false
+            )
             let obj: [String: Any] = [
                 "asr": ["extra": ["end_smooth_window_ms": 1500]],
                 "tts": [
                     "speaker": settings.voiceId.isEmpty ? "zh_female_vv_jupiter_bigtts" : settings.voiceId,
                     "audio_config": ["channel": 1, "format": "pcm_s16le", "sample_rate": 24000]
                 ],
-                "dialog": ["bot_name": "豆包", "system_role": settings.instructions.isEmpty ? "你是自然热情的中文助手。" : settings.instructions]
+                "dialog": ["bot_name": "豆包", "system_role": sysRole]
             ]
             if let body = try? JSONSerialization.data(withJSONObject: obj) {
                 let startFrame = DoubaoFrameCodec.encodeFrame(messageType: 1, eventId: 100, payload: body, sessionId: sessionId)
                 task?.send(.data(startFrame)) { _ in }
             }
         case 150: // SessionStarted
+            socketReadyForMedia = true
             delegate?.onSessionReady(SessionReadyInfo(providerId: providerId, sessionId: sessionId, outputSampleRate: 24000, negotiatedVideo: nil, requirePlaybackAck: false))
             delegate?.onStatusChanged(state: "ready", detail: "豆包 Realtime 已就绪")
         case 352:
@@ -125,14 +131,14 @@ public final class DoubaoRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
     }
 
     public func sendAudioPcm16(_ pcm16k: Data) {
-        guard !closed, !pcm16k.isEmpty else { return }
+        guard !closed, socketReadyForMedia, !pcm16k.isEmpty else { return }
         let frame = DoubaoFrameCodec.encodeFrame(messageType: 2, eventId: 200, payload: pcm16k, sessionId: sessionId, serialization: 0)
         task?.send(.data(frame)) { _ in }
     }
 
     public func sendText(_ text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, let body = try? JSONSerialization.data(withJSONObject: ["content": clean]) else { return }
+        guard !closed, socketReadyForMedia, !clean.isEmpty, let body = try? JSONSerialization.data(withJSONObject: ["content": clean]) else { return }
         let frame = DoubaoFrameCodec.encodeFrame(messageType: 1, eventId: 501, payload: body, sessionId: sessionId)
         task?.send(.data(frame)) { _ in }
         delegate?.onTranscript(role: "user", text: clean, mode: "replace", final: true, key: "u:\(UUID().uuidString.prefix(6))")
@@ -141,6 +147,7 @@ public final class DoubaoRealtimeAdapter: NSObject, LiveProviderAdapter, URLSess
     public func close() {
         guard !closed else { return }
         closed = true
+        socketReadyForMedia = false
         let f1 = DoubaoFrameCodec.encodeFrame(messageType: 1, eventId: 102, payload: Data("{}".utf8), sessionId: sessionId)
         let f2 = DoubaoFrameCodec.encodeFrame(messageType: 1, eventId: 2, payload: Data("{}".utf8))
         task?.send(.data(f1)) { _ in }

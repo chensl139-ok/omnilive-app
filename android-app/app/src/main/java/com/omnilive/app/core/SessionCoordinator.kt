@@ -54,9 +54,25 @@ class SessionCoordinator(
         }
     }
 
-    fun beginConnecting(providerId: String, model: String, phoneControlEnabled: Boolean) {
+    fun beginConnecting(
+        providerId: String,
+        model: String,
+        phoneControlEnabled: Boolean,
+        seedSession: SavedSession? = null
+    ) {
         val spec = ProviderCatalog.byId(providerId)
         currentSessionId = UUID.randomUUID().toString().take(12)
+        val seededEntries = seedSession?.messages?.map {
+            TranscriptEntry(
+                key = it.key,
+                role = it.role,
+                text = it.text,
+                isFinal = true,
+                tsText = it.tsText,
+                status = it.status,
+                detail = it.detail
+            )
+        }.orEmpty()
         _state.update {
             it.copy(
                 providerId = spec.id,
@@ -66,16 +82,16 @@ class SessionCoordinator(
                 phoneControlEnabled = phoneControlEnabled,
                 callPhase = CallPhase.CONNECTING,
                 orbState = "connecting",
-                statusText = "正在建立 ${spec.name} 实时链路...",
-                bannerText = null,
+                statusText = if (seedSession != null) "正在延续上次对话 · 连接 ${spec.name}..." else "正在建立 ${spec.name} 实时链路...",
+                bannerText = seedSession?.let { s -> "已载入历史上下文 · ${s.previewTitle.take(24)}" },
                 micMuted = false,
                 visionSource = VisionSource.NONE,
                 visionLiveStreaming = false,
                 visionStatsBadge = "",
                 cameraTorchOn = false,
                 textComposerVisible = false,
-                showingTranscriptStage = false,
-                transcripts = emptyList(),
+                showingTranscriptStage = seededEntries.isNotEmpty(),
+                transcripts = seededEntries,
                 activeConfirm = null,
                 callStartMs = 0L,
                 lastAudioUsageSec = 0.0,
@@ -470,6 +486,6 @@ class SessionCoordinator(
     companion object {
         const val MAX_TRANSCRIPT_ITEMS = 120
         const val DEFAULT_IDLE_STATUS = "轻点极光球，或直接说出指令"
-        const val DEFAULT_SUB_META = "Phone Agent 3.0 · 确定性杀后台 · 交互白板 · 精准操控"
+        const val DEFAULT_SUB_META = "Phone Agent 4.0 · 长期记忆 · 硬件加密 · 极速直调"
     }
 }

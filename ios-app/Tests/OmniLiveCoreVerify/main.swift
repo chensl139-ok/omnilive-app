@@ -100,7 +100,8 @@ struct OmniLiveCoreVerify {
         print("[PASS] 8. ReconnectPolicy Exponential Backoff")
 
         // 9. ProviderSettings Codable roundtrip preserving advanced MOSS/OpenAI/Doubao fields
-        let store = AppConfigStore(defaults: ud)
+        let testVault = InMemorySecretVault()
+        let store = AppConfigStore(defaults: ud, vault: testVault)
         var mossCfg = store.getSettings(for: "moss_live")
         mossCfg.replyLanguage = "en"
         mossCfg.scenarioPreset = "eager"
@@ -115,14 +116,18 @@ struct OmniLiveCoreVerify {
         precondition(!res.ok && res.summary.contains("API Key"))
         print("[PASS] 10. ConnectionTester Unconfigured Guard")
 
-        // 11. v3.0.0 Stage tools catalog & phone-disabled filtering
+        // 11. v5.0.0 Stage + Memory + Native iOS Tools catalog & phone-disabled filtering
         let allMoss = IosPhoneToolCatalog.mossToolsJson(includePhoneTools: true)
         let stageOnlyMoss = IosPhoneToolCatalog.mossToolsJson(includePhoneTools: false)
         let allNames = Set(allMoss.compactMap { $0["name"] as? String })
         let stageNames = Set(stageOnlyMoss.compactMap { $0["name"] as? String })
-        precondition(allNames.count == 9)
-        precondition(stageNames == Set(["stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user"]))
-        print("[PASS] 11. v3.0.0 Stage Tools Catalog & Filtering")
+        precondition(allNames.count == 14, "Expected 14 iOS tools, got \(allNames.count)")
+        precondition(allNames.contains("phone_toggle_flashlight") && allNames.contains("phone_navigate"))
+        precondition(stageNames == Set([
+            "stage_show_board", "stage_update_board", "stage_close_board", "stage_prompt_user",
+            "memory_save", "memory_forget", "memory_list"
+        ]))
+        print("[PASS] 11. v5.0.0 Stage, Memory & Native Tools Catalog Filtering")
 
         // 12. StageBoardState lifecycle (show, append, replace, minimize, close)
         var board = StageBoardState()
@@ -233,19 +238,25 @@ struct OmniLiveCoreVerify {
         precondition(session.state.isIdle && session.state.showingTranscriptStage && !session.state.stageBoard.isVisible)
         print("[PASS] 20. CallSessionStore Hangup & Local Finish")
 
-        // 21. v4.0.0 Unified AgentPromptBuilder (phone on vs off)
-        let promptOn = AgentPromptBuilder.buildInstructions(baseInstructions: "你是助手", phoneControlEnabled: true)
-        let promptOff = AgentPromptBuilder.buildInstructions(baseInstructions: "你是助手", phoneControlEnabled: false)
-        precondition(promptOn.contains("stage_show_board") && promptOn.contains("Phone Agent 3.0") && promptOn.contains("phone_open_app"))
-        precondition(promptOff.contains("stage_show_board") && !promptOff.contains("phone_open_app"))
-        print("[PASS] 21. AgentPromptBuilder Unified Multimodal Prompting")
+        // 21. v5.0.0 Unified AgentPromptBuilder (phone on vs off + memory & continuation digests)
+        let promptOn = AgentPromptBuilder.buildInstructions(
+            baseInstructions: "你是助手",
+            phoneControlEnabled: true,
+            memoryDigest: "用户长期记忆：\n- [控机规则] 优先用高德导航",
+            continuationDigest: "上一次会话延续上下文：\n- 用户：继续聊西湖路线"
+        )
+        let promptOff = AgentPromptBuilder.buildInstructions(baseInstructions: "你是助手", phoneControlEnabled: false, memoryDigest: "", continuationDigest: "")
+        precondition(promptOn.contains("stage_show_board") && promptOn.contains("Phone Agent 4.0") && promptOn.contains("phone_open_app"))
+        precondition(promptOn.contains("phone_toggle_flashlight") && promptOn.contains("优先用高德导航") && promptOn.contains("西湖路线"))
+        precondition(promptOff.contains("stage_show_board") && promptOff.contains("memory_save") && !promptOff.contains("phone_open_app"))
+        print("[PASS] 21. AgentPromptBuilder Unified Multimodal & Memory Prompting")
 
-        // 22. v4.0.0 Multi-provider tool parity when phoneControlEnabled=false (Stage tools remain active!)
+        // 22. v5.0.0 Multi-provider tool parity when phoneControlEnabled=false (Stage + Memory remain active!)
         let oaiStageOnly = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: false)
         let gemStageOnly = IosPhoneToolCatalog.geminiToolsJson(includePhoneTools: false)
         let gemDecls = (gemStageOnly.first?["functionDeclarations"] as? [[String: Any]]) ?? []
-        precondition(oaiStageOnly.count == 4 && gemDecls.count == 4)
-        print("[PASS] 22. Multi-Provider Stage Tool Parity (OpenAI / Gemini / MOSS)")
+        precondition(oaiStageOnly.count == 7 && gemDecls.count == 7)
+        print("[PASS] 22. Multi-Provider Stage & Memory Tool Parity (OpenAI / Gemini / MOSS)")
 
         // 23. v4.0.0 AgentLoopGuard stagnation & A<->B oscillation detection
         var fakeClock: Int64 = 1_000_000
@@ -274,6 +285,75 @@ struct OmniLiveCoreVerify {
         precondition(!vReset.budgetWarning && vReset.stepIndex == 1)
         print("[PASS] 24. AgentLoopGuard Soft Step Budget & Idle Auto-Reset")
 
-        print("ALL 24 SWIFT CORE VERIFICATION TESTS PASSED!")
+        // 25. v5.0.0 SecretKeyVault Scrubbing (API keys NEVER stored in UserDefaults JSON!)
+        let secVault = InMemorySecretVault()
+        let secStore = AppConfigStore(defaults: ud, vault: secVault)
+        var secretCfg = secStore.getSettings(for: "openai_realtime")
+        secretCfg.apiKey = "sk-ios-keychain-verified-999"
+        secStore.saveSettings(secretCfg)
+        let rawJson = ud.data(forKey: "cfg_openai_realtime").flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        precondition(!rawJson.contains("sk-ios-keychain-verified-999"), "API key leaked into UserDefaults JSON!")
+        precondition(secVault.loadSecret(forAccount: "key_openai_realtime") == "sk-ios-keychain-verified-999")
+        precondition(secStore.getSettings(for: "openai_realtime").apiKey == "sk-ios-keychain-verified-999")
+        print("[PASS] 25. SecretKeyVault Scrubbing (Zero Plaintext in UserDefaults)")
+
+        // 26. v5.0.0 Seamless Auto-Migration of Legacy Plaintext UserDefaults Key into Vault
+        let migVault = InMemorySecretVault()
+        var legacyCfg = ProviderCatalog.defaultSettings(for: "gemini_live")
+        legacyCfg.apiKey = "sk-legacy-plaintext-migrate-123"
+        if let legacyData = try? JSONEncoder().encode(legacyCfg) {
+            ud.set(legacyData, forKey: "cfg_gemini_live")
+        }
+        let migStore = AppConfigStore(defaults: ud, vault: migVault)
+        let migrated = migStore.getSettings(for: "gemini_live")
+        precondition(migrated.apiKey == "sk-legacy-plaintext-migrate-123")
+        precondition(migVault.loadSecret(forAccount: "key_gemini_live") == "sk-legacy-plaintext-migrate-123")
+        let postMigJson = ud.data(forKey: "cfg_gemini_live").flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        precondition(!postMigJson.contains("sk-legacy-plaintext-migrate-123"), "Legacy key was not scrubbed after migration!")
+        print("[PASS] 26. Seamless Legacy Plaintext -> Vault Key Auto-Migration")
+
+        // 27. v5.0.0 UserMemoryStore CRUD, Smart Deduplication, Toggle & Atomic Disk Reload
+        let memUrl = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("omnilive_mem_verify_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: memUrl) }
+        let memStore = UserMemoryStore(fileURL: memUrl)
+        let saved1 = memStore.saveMemory(category: "控机规则", content: "清后台永远保留微信和支付宝")
+        precondition(saved1?.category == "app_rule")
+        let saved2 = memStore.saveMemory(category: "preference", content: "默认用高德地图导航")
+        precondition(memStore.items.count == 2)
+        // Smart dedup merges superset in place
+        memStore.saveMemory(category: "app_rule", content: "清后台永远保留微信和支付宝以及钉钉")
+        precondition(memStore.items.count == 2)
+        let memReloaded = UserMemoryStore(fileURL: memUrl)
+        precondition(memReloaded.items.count == 2 && memReloaded.enabledItems.contains { $0.content.contains("钉钉") })
+        memReloaded.toggleEnabled(id: saved2!.id)
+        precondition(memReloaded.enabledItems.count == 1)
+        precondition(memReloaded.forgetByKeyword("微信") == 1 && memReloaded.items.count == 1)
+        print("[PASS] 27. UserMemoryStore CRUD, Dedup, Toggle & Atomic Reload")
+
+        // 28. v5.0.0 UserMemoryStore Prompt Digest Budget Cap
+        let capUrl = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("omnilive_cap_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: capUrl) }
+        let capStore = UserMemoryStore(fileURL: capUrl)
+        for i in 1...18 {
+            capStore.saveMemory(category: "habit", content: "长期记忆预算压力测试条目 #\(i)：验证注入长度绝不超限")
+        }
+        let digest = capStore.buildPromptDigest(maxChars: 300)
+        precondition(digest.hasPrefix("用户长期记忆") && digest.count <= 300)
+        print("[PASS] 28. UserMemoryStore Prompt Digest Character Budget")
+
+        // 29. v5.0.0 Session Continuation Digest Builder
+        let contDigest = UserMemoryStore.buildContinuationDigest(from: s1, maxChars: 500)
+        precondition(contDigest.contains("上一次会话延续上下文") && contDigest.contains("帮我打开微信") && contDigest.contains("微信已打开"))
+        precondition(!contDigest.contains("打开应用：微信"), "Action rows must be excluded from conversational continuation digest")
+        print("[PASS] 29. Session Continuation Digest Builder")
+
+        // 30. v5.0.0 Cross-Provider Tool Parity (OpenAI / Gemini / MOSS expose all 14 tools)
+        let oaiFull = IosPhoneToolCatalog.openAiToolsJson(includePhoneTools: true)
+        let gemFull = IosPhoneToolCatalog.geminiToolsJson(includePhoneTools: true)
+        let gemFullDecls = (gemFull.first?["functionDeclarations"] as? [[String: Any]]) ?? []
+        precondition(oaiFull.count == 14 && gemFullDecls.count == 14)
+        print("[PASS] 30. v5.0.0 Full Cross-Provider Tool Parity (14/14)")
+
+        print("ALL 30 SWIFT CORE VERIFICATION TESTS PASSED!")
     }
 }

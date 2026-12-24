@@ -39,7 +39,9 @@ object PhoneSafetyGuard {
     ): SafetyGuardVerdict {
         if (toolName in setOf(
                 "phone_status", "phone_get_screen", "phone_zoom", "phone_wait",
-                "phone_copy_text", "phone_list_apps", "phone_kill_app", "phone_clear_background"
+                "phone_copy_text", "phone_list_apps", "phone_kill_app", "phone_clear_background",
+                "phone_toggle_flashlight", "phone_set_alarm", "phone_set_timer", "phone_set_volume",
+                "phone_navigate", "memory_save", "memory_forget", "memory_list"
             )
         ) {
             return SafetyGuardVerdict(false)

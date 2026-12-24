@@ -8,6 +8,7 @@ import com.omnilive.app.model.AppConfigStore
 import com.omnilive.app.model.ConversationHistoryStore
 import com.omnilive.app.model.ProviderCatalog
 import com.omnilive.app.model.QuickPresetStore
+import com.omnilive.app.model.UserMemoryStore
 import com.omnilive.app.model.VoiceItem
 import com.omnilive.app.providers.MossLiveAdapter
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
     val configStore = AppConfigStore(app)
     val historyStore = ConversationHistoryStore(app)
     val presetStore = QuickPresetStore(app)
+    val memoryStore = UserMemoryStore(app)
 
     val coordinator = SessionCoordinator(
         onPersistSession = { session -> historyStore.saveOrUpdate(session) }

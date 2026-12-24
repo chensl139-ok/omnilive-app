@@ -59,7 +59,7 @@ struct SettingsSheet: View {
                     }
                 }
 
-                Section("接入凭证（仅保存在本机，未写入安装包）") {
+                Section("接入凭证（本机 Keychain 硬件加密，未写入安装包）") {
                     if selectedPid == "moss_live" {
                         TextField("平台 URL (https://platform.moss.cn/)", text: $draft.platformUrl).textInputAutocapitalization(.never)
                     } else {
@@ -192,6 +192,10 @@ struct HistorySheet: View {
                             Text("\(sess.providerName) · \(sess.messages.count) 条消息 · \(sess.durationSec)s")
                                 .font(.caption2).foregroundColor(.secondary)
                             HStack(spacing: 12) {
+                                Button("继续聊") {
+                                    dismiss()
+                                    vm.resumeSession(sess)
+                                }.font(.caption.bold()).foregroundColor(OmniTheme.emerald)
                                 Button("回看") {
                                     dismiss()
                                     vm.replaySession(sess)
@@ -385,6 +389,87 @@ struct DebugLogsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     Button("复制") { UIPasteboard.general.string = logs.joined(separator: "\n") }
+                }
+            }
+        }.preferredColorScheme(.dark)
+    }
+}
+
+struct MemorySheet: View {
+    @ObservedObject var vm: LiveCallViewModel
+    @Environment(\.dismiss) var dismiss
+    @State private var category = "app_rule"
+    @State private var draft = ""
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section("新增本机长期记忆（跨所有实时模型自动生效）") {
+                    Picker("分类", selection: $category) {
+                        Text("控机规则").tag("app_rule")
+                        Text("个人偏好").tag("preference")
+                        Text("日常习惯").tag("habit")
+                        Text("个人事实").tag("fact")
+                    }
+                    HStack(spacing: 8) {
+                        TextField("例如：常用高德地图导航", text: $draft)
+                        Button("记住") {
+                            let clean = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !clean.isEmpty else { return }
+                            vm.memoryStore.saveMemory(category: category, content: clean)
+                            AgentPromptBuilder.activeMemoryDigest = vm.memoryStore.buildPromptDigest()
+                            draft = ""
+                            vm.showToast("已存入本机长期记忆")
+                        }
+                        .font(.caption.bold())
+                        .foregroundColor(OmniTheme.goldChampagne)
+                    }
+                }
+
+                Section("已保存记忆 (\(vm.memoryStore.items.count))") {
+                    if vm.memoryStore.items.isEmpty {
+                        Text("暂无长期记忆。通话中直接对 AI 说「记住我习惯用高德导航」也会自动入库。")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(vm.memoryStore.items) { item in
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.categoryLabel)
+                                        .font(.caption2.bold())
+                                        .foregroundColor(OmniTheme.goldChampagne)
+                                    Text(item.content)
+                                        .font(.subheadline)
+                                        .foregroundColor(item.enabled ? OmniTheme.textPlatinum : OmniTheme.textMuted)
+                                }
+                                Spacer()
+                                Button(item.enabled ? "生效中" : "已暂停") {
+                                    vm.memoryStore.toggleEnabled(id: item.id)
+                                    AgentPromptBuilder.activeMemoryDigest = vm.memoryStore.buildPromptDigest()
+                                }
+                                .font(.caption2.bold())
+                                .foregroundColor(item.enabled ? OmniTheme.emerald : OmniTheme.textMuted)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .onDelete { offsets in
+                            let current = vm.memoryStore.items
+                            for idx in offsets {
+                                vm.memoryStore.delete(id: current[idx].id)
+                            }
+                            AgentPromptBuilder.activeMemoryDigest = vm.memoryStore.buildPromptDigest()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("我的长期记忆")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .destructiveAction) {
+                    Button("清空") {
+                        vm.memoryStore.clearAll()
+                        AgentPromptBuilder.activeMemoryDigest = ""
+                    }
                 }
             }
         }.preferredColorScheme(.dark)

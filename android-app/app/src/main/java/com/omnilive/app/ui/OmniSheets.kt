@@ -31,6 +31,7 @@ import com.omnilive.app.model.ProviderSettings
 import com.omnilive.app.model.QuickPreset
 import com.omnilive.app.model.QuickPresetStore
 import com.omnilive.app.model.SavedSession
+import com.omnilive.app.model.UserMemoryStore
 import com.omnilive.app.model.VoiceItem
 import com.omnilive.app.phone.OmniAccessibilityService
 import com.omnilive.app.phone.PhoneAgentController
@@ -208,6 +209,7 @@ object OmniSheets {
         onSaved: (ProviderSettings, Boolean) -> Unit,
         onOpenSetupWizard: (() -> Unit)? = null,
         onOpenHistory: (() -> Unit)? = null,
+        onOpenMemory: (() -> Unit)? = null,
         onOpenLogs: (() -> Unit)? = null
     ) {
         val spec = ProviderCatalog.byId(providerId)
@@ -265,11 +267,11 @@ object OmniSheets {
             }
         }
 
-        box.addView(DesignTokens.sheetEyebrow(activity, "ENGINE CONFIGURATION · LOCAL ONLY"))
+        box.addView(DesignTokens.sheetEyebrow(activity, "ENGINE CONFIGURATION · KEYSTORE AES-256"))
         box.addView(DesignTokens.sheetTitle(activity, "${spec.name} 参数配置"))
-        box.addView(DesignTokens.sheetSubtitle(activity, "密钥与偏好严格加密保存在本机，安装包绝不内置任何 API Key。"))
+        box.addView(DesignTokens.sheetSubtitle(activity, "密钥通过本机 Android Keystore 硬件级 AES-256-GCM 加密存储，安装包绝不内置任何 API Key。"))
 
-        if (onOpenSetupWizard != null || onOpenHistory != null || onOpenLogs != null) {
+        if (onOpenSetupWizard != null || onOpenHistory != null || onOpenMemory != null || onOpenLogs != null) {
             val utilRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -281,14 +283,14 @@ object OmniSheets {
                 if (cb == null) return
                 utilRow.addView(TextView(activity).apply {
                     text = title
-                    textSize = 11.5f
+                    textSize = 11f
                     typeface = Typeface.DEFAULT_BOLD
                     gravity = Gravity.CENTER
                     setTextColor(tint)
-                    setPadding(DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 9), DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 9))
+                    setPadding(DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 9), DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 9))
                     background = DesignTokens.glassPill(activity, 0xE6111829.toInt(), DesignTokens.BORDER_HAIRLINE, 12f)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (utilRow.childCount > 0) marginStart = DesignTokens.dp(activity, 6)
+                        if (utilRow.childCount > 0) marginStart = DesignTokens.dp(activity, 5)
                     }
                     setOnClickListener {
                         dialog.dismiss()
@@ -297,6 +299,7 @@ object OmniSheets {
                 })
             }
             addUtilBtn("环境检查", DesignTokens.GOLD_CHAMPAGNE, onOpenSetupWizard)
+            addUtilBtn("我的记忆", DesignTokens.AURORA_TEAL, onOpenMemory)
             addUtilBtn("会话历史", DesignTokens.TEXT_PLATINUM, onOpenHistory)
             addUtilBtn("协议日志", DesignTokens.SAPPHIRE, onOpenLogs)
             box.addView(utilRow)
@@ -535,7 +538,8 @@ object OmniSheets {
     fun showHistorySheet(
         activity: AppCompatActivity,
         historyStore: ConversationHistoryStore,
-        onReplaySession: (SavedSession) -> Unit
+        onReplaySession: (SavedSession) -> Unit,
+        onResumeSession: ((SavedSession) -> Unit)? = null
     ) {
         val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
         val (scroll, box) = makeSheetContainer(activity)
@@ -640,7 +644,13 @@ object OmniSheets {
                         setOnClickListener { onClick() }
                     }
                 }
-                btnRow.addView(mkSmall("回看对话", DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, DesignTokens.GOLD_CHAMPAGNE) {
+                if (onResumeSession != null) {
+                    btnRow.addView(mkSmall("继续聊", DesignTokens.FILL_EMERALD_SOFT, DesignTokens.BORDER_ACTIVE_EMERALD, DesignTokens.EMERALD) {
+                        dialog.dismiss()
+                        onResumeSession(s)
+                    })
+                }
+                btnRow.addView(mkSmall("回看", DesignTokens.FILL_GOLD_SOFT, DesignTokens.BORDER_GOLD, DesignTokens.GOLD_CHAMPAGNE) {
                     dialog.dismiss()
                     onReplaySession(s)
                 })
@@ -799,7 +809,7 @@ object OmniSheets {
         val (scroll, box) = makeSheetContainer(activity)
         val a11yOk = OmniAccessibilityService.isConnected()
 
-        box.addView(DesignTokens.sheetEyebrow(activity, "PHONE AGENT 3.0 & SAFETY GUARD · v4.0"))
+        box.addView(DesignTokens.sheetEyebrow(activity, "PHONE AGENT 4.0 & SAFETY GUARD · v5.0"))
         box.addView(DesignTokens.sheetTitle(activity, "AI 手机操控与安全中心"))
 
         val statusCard = LinearLayout(activity).apply {
@@ -827,7 +837,7 @@ object OmniSheets {
             setTextColor(if (a11yOk) DesignTokens.EMERALD else DesignTokens.GOLD_CHAMPAGNE)
         })
         statusCard.addView(TextView(activity).apply {
-            text = "确定性杀后台（自身与桌面红线保护）· 支付/卸载硬护栏 · PasteGuard · 防死循环引擎 · 3倍狙击坐标精校 均已常驻守护。"
+            text = "0.1 秒原生系统直调（手电筒/闹钟/倒计时/音量/导航）· 跨页搜索框两阶段聚焦 · 确定性杀后台 · 支付/卸载硬护栏 · 3倍狙击精校 已常驻守护。"
             textSize = 11.5f
             setTextColor(DesignTokens.TEXT_MUTED)
             setLineSpacing(DesignTokens.dpF(activity, 2f), 1f)
@@ -1067,6 +1077,210 @@ object OmniSheets {
             card.addView(txtCol)
             box.addView(card)
         }
+        dialog.setContentView(scroll)
+        dialog.show()
+    }
+
+    /**
+     * Long-Term User Memory Vault Manager (v5.0.0):
+     * View, add, enable/pause, or delete local private preferences & Phone Agent rules.
+     */
+    fun showMemorySheet(
+        activity: AppCompatActivity,
+        memoryStore: UserMemoryStore,
+        onChanged: () -> Unit = {}
+    ) {
+        val dialog = BottomSheetDialog(activity, R.style.OmniBottomSheet)
+        val (scroll, box) = makeSheetContainer(activity)
+
+        box.addView(DesignTokens.sheetEyebrow(activity, "MEMORY VAULT · LOCAL ONLY"))
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headerRow.addView(DesignTokens.sheetTitle(activity, "我的长期记忆").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val btnClearAll = AppCompatButton(activity).apply {
+            text = "清空"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            stateListAnimator = null
+            setTextColor(DesignTokens.CRIMSON)
+            background = DesignTokens.glassPill(activity, DesignTokens.FILL_CRIMSON_SOFT, 0x44FB7185, 14f)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 6))
+        }
+        headerRow.addView(btnClearAll)
+        box.addView(headerRow)
+        box.addView(DesignTokens.sheetSubtitle(activity, "保存在本机私密档案，通话中对 AI 说「记住…」即可自动入库，并跨所有实时模型自动生效。"))
+
+        val categories = listOf(
+            "app_rule" to "控机规则",
+            "preference" to "个人偏好",
+            "habit" to "日常习惯",
+            "fact" to "个人事实"
+        )
+        val spCategory = Spinner(activity).apply {
+            adapter = darkSpinnerAdapter(activity, categories.map { it.second })
+            background = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_INPUT, DesignTokens.BORDER_HAIRLINE, 14f)
+            setPopupBackgroundDrawable(GradientDrawable().apply {
+                setColor(DesignTokens.SURFACE_GLASS)
+                cornerRadius = DesignTokens.dpF(activity, 16f)
+                setStroke(1, DesignTokens.BORDER_GOLD)
+            })
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = DesignTokens.dp(activity, 10) }
+        }
+        box.addView(spCategory)
+
+        val addRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = DesignTokens.dp(activity, 8)
+                bottomMargin = DesignTokens.dp(activity, 14)
+            }
+        }
+        val etNew = EditText(activity).apply {
+            hint = "例如：清后台永远保留微信和支付宝"
+            setTextColor(DesignTokens.TEXT_PLATINUM)
+            setHintTextColor(DesignTokens.TEXT_DIM)
+            background = DesignTokens.secondaryBtnDrawable(activity, DesignTokens.SURFACE_INPUT, DesignTokens.BORDER_HAIRLINE, 14f)
+            setPadding(DesignTokens.dp(activity, 13), DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 13), DesignTokens.dp(activity, 10))
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = DesignTokens.dp(activity, 8)
+            }
+        }
+        val btnAdd = AppCompatButton(activity).apply {
+            text = "记住"
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            stateListAnimator = null
+            setTextColor(DesignTokens.BG_OBSIDIAN)
+            background = DesignTokens.primaryCtaDrawable(activity)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(DesignTokens.dp(activity, 16), DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 16), DesignTokens.dp(activity, 10))
+        }
+        addRow.addView(etNew)
+        addRow.addView(btnAdd)
+        box.addView(addRow)
+
+        val listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(listBox)
+
+        fun renderItems() {
+            listBox.removeAllViews()
+            val all = memoryStore.listAll()
+            if (all.isEmpty()) {
+                listBox.addView(TextView(activity).apply {
+                    text = "暂无长期记忆。可在上方手动添加，或在通话中直接告诉 AI：「记住我习惯用高德导航」。"
+                    textSize = 13f
+                    setTextColor(DesignTokens.TEXT_MUTED)
+                    setPadding(DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 18), DesignTokens.dp(activity, 6), DesignTokens.dp(activity, 18))
+                })
+                return
+            }
+            for (item in all) {
+                val badgeTint = when (item.category) {
+                    "app_rule" -> DesignTokens.EMERALD
+                    "habit" -> DesignTokens.SAPPHIRE
+                    "fact" -> DesignTokens.AURORA_TEAL
+                    else -> DesignTokens.GOLD_CHAMPAGNE
+                }
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = DesignTokens.glassCard(
+                        ctx = activity,
+                        radiusDp = 16f,
+                        strokeColor = if (item.enabled) DesignTokens.BORDER_HAIRLINE else 0x22FFFFFF
+                    )
+                    alpha = if (item.enabled) 1f else 0.55f
+                    setPadding(DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 12), DesignTokens.dp(activity, 14), DesignTokens.dp(activity, 11))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = DesignTokens.dp(activity, 9) }
+                }
+                val top = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                top.addView(TextView(activity).apply {
+                    text = item.categoryLabel()
+                    textSize = 10.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(badgeTint)
+                    background = DesignTokens.glassPill(activity, 0x1F38BDF8, 0x33FFFFFF, 10f)
+                    setPadding(DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 2), DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 2))
+                })
+                top.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                })
+                top.addView(TextView(activity).apply {
+                    text = if (item.enabled) "生效中" else "已暂停"
+                    textSize = 11f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(if (item.enabled) DesignTokens.EMERALD else DesignTokens.TEXT_MUTED)
+                    setPadding(DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 4), DesignTokens.dp(activity, 10), DesignTokens.dp(activity, 4))
+                    setOnClickListener {
+                        memoryStore.toggleEnabled(item.id)
+                        onChanged()
+                        renderItems()
+                    }
+                })
+                top.addView(TextView(activity).apply {
+                    text = "删除"
+                    textSize = 11f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(DesignTokens.CRIMSON)
+                    setPadding(DesignTokens.dp(activity, 8), DesignTokens.dp(activity, 4), DesignTokens.dp(activity, 2), DesignTokens.dp(activity, 4))
+                    setOnClickListener {
+                        memoryStore.deleteById(item.id)
+                        onChanged()
+                        renderItems()
+                    }
+                })
+                card.addView(top)
+                card.addView(TextView(activity).apply {
+                    text = item.content
+                    textSize = 13.5f
+                    setTextColor(DesignTokens.TEXT_PLATINUM)
+                    setPadding(0, DesignTokens.dp(activity, 7), 0, 0)
+                })
+                listBox.addView(card)
+            }
+        }
+
+        btnAdd.setOnClickListener {
+            val txt = etNew.text.toString().trim()
+            if (txt.isEmpty()) {
+                Toast.makeText(activity, "请输入要记住的内容", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val cat = categories.getOrNull(spCategory.selectedItemPosition)?.first ?: "preference"
+            memoryStore.saveMemory(cat, txt)
+            etNew.setText("")
+            onChanged()
+            renderItems()
+            Toast.makeText(activity, "已存入本机长期记忆", Toast.LENGTH_SHORT).show()
+        }
+        btnClearAll.setOnClickListener {
+            memoryStore.clearAll()
+            onChanged()
+            renderItems()
+            Toast.makeText(activity, "已清空全部长期记忆", Toast.LENGTH_SHORT).show()
+        }
+
+        renderItems()
         dialog.setContentView(scroll)
         dialog.show()
     }

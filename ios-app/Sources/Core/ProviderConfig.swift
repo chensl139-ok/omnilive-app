@@ -277,6 +277,7 @@ public enum ProviderCatalog {
 
 public final class AppConfigStore: ObservableObject {
     private let defaults: UserDefaults
+    private let vault: SecretKeyVault
 
     @Published public var activeProviderId: String {
         didSet { defaults.set(activeProviderId, forKey: "active_provider") }
@@ -289,8 +290,9 @@ public final class AppConfigStore: ObservableObject {
         didSet { defaults.set(safetyMode, forKey: "safety_mode") }
     }
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, vault: SecretKeyVault = KeychainSecretVault()) {
         self.defaults = defaults
+        self.vault = vault
         self.activeProviderId = defaults.string(forKey: "active_provider") ?? "moss_live"
         self.phoneControlEnabled = defaults.object(forKey: "phone_control_enabled") as? Bool ?? true
         self.safetyMode = defaults.string(forKey: "safety_mode") ?? "tiered"
@@ -300,7 +302,24 @@ public final class AppConfigStore: ObservableObject {
         let def = ProviderCatalog.defaultSettings(for: providerId)
         guard let data = defaults.data(forKey: "cfg_\(providerId)"),
               var decoded = try? JSONDecoder().decode(ProviderSettings.self, from: data) else {
-            return def
+            var res = def
+            if let k = vault.loadSecret(forAccount: "key_\(providerId)"), !k.isEmpty {
+                res.apiKey = k
+            }
+            return res
+        }
+        // Seamless auto-migration: move any legacy plaintext UserDefaults key into Apple Keychain
+        if let vaultKey = vault.loadSecret(forAccount: "key_\(providerId)"), !vaultKey.isEmpty {
+            decoded.apiKey = vaultKey
+        } else if !decoded.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let legacyKey = decoded.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            vault.saveSecret(legacyKey, forAccount: "key_\(providerId)")
+            var scrubbed = decoded
+            scrubbed.apiKey = ""
+            if let scrubbedData = try? JSONEncoder().encode(scrubbed) {
+                defaults.set(scrubbedData, forKey: "cfg_\(providerId)")
+            }
+            decoded.apiKey = legacyKey
         }
         if providerId == "moss_live" {
             let eps = ProviderCatalog.resolveMossEndpoints(decoded.platformUrl)
@@ -319,6 +338,9 @@ public final class AppConfigStore: ObservableObject {
             toSave.apiBaseUrl = eps.apiBaseUrl
             toSave.wsUrl = eps.wsUrl
         }
+        let cleanKey = toSave.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        vault.saveSecret(cleanKey, forAccount: "key_\(toSave.providerId)")
+        toSave.apiKey = "" // Never persist plaintext API keys in UserDefaults!
         if let data = try? JSONEncoder().encode(toSave) {
             defaults.set(data, forKey: "cfg_\(toSave.providerId)")
             objectWillChange.send()

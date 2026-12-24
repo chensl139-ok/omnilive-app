@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,12 +39,22 @@ class QwenOmniAdapter(
     private val closed = AtomicBoolean(false)
     private val audioSent = AtomicInteger(0)
     @Volatile private var currentRunId = "qwen-1"
+    @Volatile private var sessionEstablished = false
+    @Volatile private var socketReadyForMedia = false
+    @Volatile private var reconnectAttempt = 0
 
     override fun connect() {
         if (settings.apiKey.isBlank()) {
             listener.onError("missing_key", "通义千问 DashScope API Key 未配置，请在设置中填写。")
             return
         }
+        reconnectAttempt = 0
+        openSocket()
+    }
+
+    private fun openSocket() {
+        if (closed.get()) return
+        socketReadyForMedia = false
         val base = settings.wsUrl.ifBlank { "wss://dashscope.aliyuncs.com/api-ws/v1/realtime" }
         val model = settings.model.ifBlank { "qwen-omni-turbo-realtime" }
         val sep = if ('?' in base) "&" else "?"
@@ -53,6 +64,7 @@ class QwenOmniAdapter(
         val req = Request.Builder().url(url).header("Authorization", "Bearer ${settings.apiKey.trim()}").build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 val sess = JSONObject().apply {
                     put("modalities", JSONArray().put("text").put("audio"))
                     put("voice", settings.voiceId.ifBlank { "Chelsie" })
@@ -66,6 +78,10 @@ class QwenOmniAdapter(
                 }
                 webSocket.send(JSONObject().put("event_id", "ev-${UUID.randomUUID().toString().take(8)}")
                     .put("type", "session.update").put("session", sess).toString())
+                val wasReconnect = sessionEstablished
+                sessionEstablished = true
+                socketReadyForMedia = true
+                reconnectAttempt = 0
                 listener.onSessionReady(
                     SessionReadyInfo(
                         providerId = providerId,
@@ -75,21 +91,47 @@ class QwenOmniAdapter(
                         requirePlaybackAck = false
                     )
                 )
-                listener.onStatusChanged("ready", "通义千问 Qwen-Omni 已就绪")
+                listener.onStatusChanged("ready", if (wasReconnect) "已自动重连恢复通话" else "通义千问 Qwen-Omni 已就绪")
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = handleEvent(text)
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== ws) return
+                handleEvent(text)
+            }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
+                val code = response?.code
+                val retryable = code == null || code in setOf(429, 500, 502, 503, 504)
+                if (sessionEstablished && retryable && scheduleReconnect(t.message ?: "HTTP $code")) return
                 if (!closed.get()) {
-                    val msg = "通义千问连接失败: ${response?.code ?: ""} ${t.message ?: ""}"
+                    val msg = "通义千问连接失败: ${code ?: ""} ${t.message ?: ""}"
                     listener.onError("qwen_error", msg)
                     listener.onStatusChanged("closed", msg)
                 }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!closed.get()) listener.onStatusChanged("closed", "通义千问已断开 ($code)")
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
+                if (!closed.get()) {
+                    if (sessionEstablished && code != 1000 && scheduleReconnect("code $code")) return
+                    listener.onStatusChanged("closed", "通义千问已断开 ($code)")
+                }
             }
         })
+    }
+
+    private fun scheduleReconnect(reason: String): Boolean {
+        if (reconnectAttempt >= 3 || closed.get()) return false
+        reconnectAttempt++
+        val waitMs = MossLiveAdapter.backoffDelayMs(reconnectAttempt)
+        listener.onDebugLog("sys", "ws.reconnect", "attempt=$reconnectAttempt/3 wait=${waitMs}ms ($reason)")
+        listener.onStatusChanged("reconnecting", "网络波动，正在自动重连 ($reconnectAttempt/3)...")
+        scope.launch {
+            delay(waitMs)
+            if (!closed.get()) openSocket()
+        }
+        return true
     }
 
     private fun handleEvent(raw: String) {
@@ -164,7 +206,7 @@ class QwenOmniAdapter(
     }
 
     override fun sendAudioPcm16(pcm16k: ByteArray) {
-        if (closed.get() || pcm16k.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || pcm16k.isEmpty()) return
         audioSent.incrementAndGet()
         ws?.send(JSONObject().put("event_id", "aud-${UUID.randomUUID().toString().take(8)}")
             .put("type", "input_audio_buffer.append")
@@ -172,7 +214,7 @@ class QwenOmniAdapter(
     }
 
     override fun sendVideoJpeg(jpegBytes: ByteArray) {
-        if (closed.get() || jpegBytes.isEmpty() || audioSent.get() == 0) return
+        if (closed.get() || !socketReadyForMedia || jpegBytes.isEmpty() || audioSent.get() == 0) return
         ws?.send(JSONObject().put("event_id", "img-${UUID.randomUUID().toString().take(8)}")
             .put("type", "input_image_buffer.append")
             .put("image", Base64.getEncoder().encodeToString(jpegBytes)).toString())

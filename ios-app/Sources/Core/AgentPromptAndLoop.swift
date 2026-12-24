@@ -3,8 +3,22 @@ import Foundation
 /// Unified Multimodal System Prompt Builder across ALL iOS Live model providers
 /// (MOSS-Live, Gemini Live, OpenAI Realtime, Qwen-Omni, Custom WSS) — OmniLive v4.0.0.
 public enum AgentPromptBuilder {
-    public static func buildInstructions(baseInstructions: String, phoneControlEnabled: Bool) -> String {
+    public static var activeMemoryDigest: String = ""
+    public static var activeContinuationDigest: String = ""
+
+    public static func buildInstructions(
+        baseInstructions: String,
+        phoneControlEnabled: Bool,
+        memoryDigest: String? = nil,
+        continuationDigest: String? = nil
+    ) -> String {
         let base = baseInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mem = (memoryDigest ?? activeMemoryDigest).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cont = (continuationDigest ?? activeContinuationDigest).trimmingCharacters(in: .whitespacesAndNewlines)
+        let memoryBlock = """
+        长期记忆能力（全模式可用）：
+        - 当用户明确表达长期偏好、习惯或控机规则（如「记住我常用高德导航」「清后台留微信」）时，主动调用 memory_save(category, content) 记入本机私密档案；要求忘掉时调用 memory_forget(keyword)。
+        """
         let stageBlock = """
         交互白板与决策卡能力（全模式可用）：
         - 遇到讲题、数学公式推导（LaTeX）、架构/流程图（```mermaid）、写代码或做表格总结时，主动调用 stage_show_board 弹出离线交互白板，边展示边用简洁口语讲解；分步追加使用 stage_update_board(append=true)。
@@ -14,12 +28,15 @@ public enum AgentPromptBuilder {
 
         var parts: [String] = []
         if !base.isEmpty { parts.append(base) }
+        if !mem.isEmpty { parts.append(mem) }
+        if !cont.isEmpty { parts.append(cont) }
+        parts.append(memoryBlock)
         parts.append(stageBlock)
 
         if phoneControlEnabled {
             parts.append("""
-            你同时具备实时视觉理解能力（实时摄像头 H.264 / ReplayKit 全屏共享 / 圈画提问）与 iOS Phone Agent 3.0 协同能力：
-            - 可调用 phone_open_app 打开常用 App、phone_open_url 打开深链或导航、phone_run_shortcut 运行 Apple 快捷指令自动化、phone_copy_text 复制文本、phone_status 查询电量与音频路由。
+            你同时具备实时视觉理解能力（实时摄像头 H.264 / ReplayKit 全屏共享 / 圈画提问）与 iOS Phone Agent 4.0 协同能力：
+            - 原生系统工具：phone_toggle_flashlight 开关手电筒、phone_navigate 发起地图导航、phone_open_app 打开常用 App、phone_open_url 打开深链、phone_run_shortcut 运行 Apple 快捷指令自动化、phone_copy_text 复制文本、phone_status 查询电量与音频路由。
             - 触发敏感操作时先简短提示用户在屏幕上点允许或口头说「允许」；如连续操作未达预期请切换方案，绝不原地死循环或谎称成功。
             - 安全红线：绝不自行执行支付付款、充值、输入密码/验证码或删除重要数据。
             """)

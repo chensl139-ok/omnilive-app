@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,12 +36,24 @@ class GeminiLiveAdapter(
     private val closed = AtomicBoolean(false)
     private var turnSeq = 0
     @Volatile private var currentRunId = "gemini-1"
+    @Volatile private var sessionEstablished = false
+    @Volatile private var socketReadyForMedia = false
+    @Volatile private var reconnectAttempt = 0
+    @Volatile private var lastTurnRequestMs = 0L
+    @Volatile private var ttfaLoggedForRun = ""
 
     override fun connect() {
         if (settings.apiKey.isBlank()) {
             listener.onError("missing_key", "Gemini API Key 未配置，请在设置中填写。")
             return
         }
+        reconnectAttempt = 0
+        openSocket()
+    }
+
+    private fun openSocket() {
+        if (closed.get()) return
+        socketReadyForMedia = false
         val base = settings.wsUrl.ifBlank {
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         }
@@ -54,6 +67,7 @@ class GeminiLiveAdapter(
 
         ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 val setup = JSONObject().apply {
                     put("model", model)
                     put("generationConfig", JSONObject().apply {
@@ -75,26 +89,59 @@ class GeminiLiveAdapter(
                 listener.onDebugLog("out", "setup", "model=$model")
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = handleMessage(text)
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handleMessage(bytes.utf8())
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== ws) return
+                handleMessage(text)
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (webSocket !== ws) return
+                handleMessage(bytes.utf8())
+            }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
+                val code = response?.code
+                val retryable = code == null || code in setOf(429, 500, 502, 503, 504)
+                if (sessionEstablished && retryable && scheduleReconnect(t.message ?: "HTTP $code")) return
                 if (!closed.get()) {
-                    val msg = "Gemini 连接失败: ${response?.code ?: ""} ${t.message ?: ""}"
+                    val msg = "Gemini 连接失败: ${code ?: ""} ${t.message ?: ""}"
                     listener.onError("gemini_error", msg)
                     listener.onStatusChanged("closed", msg)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!closed.get()) listener.onStatusChanged("closed", "Gemini 已断开 ($code)")
+                if (webSocket !== ws) return
+                socketReadyForMedia = false
+                if (!closed.get()) {
+                    if (sessionEstablished && code != 1000 && scheduleReconnect("code $code")) return
+                    listener.onStatusChanged("closed", "Gemini 已断开 ($code)")
+                }
             }
         })
+    }
+
+    private fun scheduleReconnect(reason: String): Boolean {
+        if (reconnectAttempt >= 3 || closed.get()) return false
+        reconnectAttempt++
+        val waitMs = MossLiveAdapter.backoffDelayMs(reconnectAttempt)
+        listener.onDebugLog("sys", "ws.reconnect", "attempt=$reconnectAttempt/3 wait=${waitMs}ms ($reason)")
+        listener.onStatusChanged("reconnecting", "网络波动，正在自动重连 ($reconnectAttempt/3)...")
+        scope.launch {
+            delay(waitMs)
+            if (!closed.get()) openSocket()
+        }
+        return true
     }
 
     private fun handleMessage(raw: String) {
         val msg = runCatching { JSONObject(raw) }.getOrNull() ?: return
         if (msg.has("setupComplete")) {
+            val wasReconnect = sessionEstablished
+            sessionEstablished = true
+            socketReadyForMedia = true
+            reconnectAttempt = 0
             listener.onDebugLog("in", "setupComplete", "ready")
             listener.onSessionReady(
                 SessionReadyInfo(
@@ -105,7 +152,7 @@ class GeminiLiveAdapter(
                     requirePlaybackAck = false
                 )
             )
-            listener.onStatusChanged("ready", "Gemini Live 已就绪")
+            listener.onStatusChanged("ready", if (wasReconnect) "已自动重连恢复通话" else "Gemini Live 已就绪")
             return
         }
 
@@ -170,7 +217,7 @@ class GeminiLiveAdapter(
     }
 
     override fun sendAudioPcm16(pcm16k: ByteArray) {
-        if (closed.get() || pcm16k.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || pcm16k.isEmpty()) return
         val chunk = JSONObject()
             .put("mimeType", "audio/pcm;rate=16000")
             .put("data", Base64.getEncoder().encodeToString(pcm16k))
@@ -178,7 +225,7 @@ class GeminiLiveAdapter(
     }
 
     override fun sendVideoJpeg(jpegBytes: ByteArray) {
-        if (closed.get() || jpegBytes.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || jpegBytes.isEmpty()) return
         val chunk = JSONObject()
             .put("mimeType", "image/jpeg")
             .put("data", Base64.getEncoder().encodeToString(jpegBytes))
@@ -187,7 +234,8 @@ class GeminiLiveAdapter(
 
     override fun sendText(text: String) {
         val clean = text.trim()
-        if (closed.get() || clean.isEmpty()) return
+        if (closed.get() || !socketReadyForMedia || clean.isEmpty()) return
+        lastTurnRequestMs = System.currentTimeMillis()
         val turn = JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", clean)))
         ws?.send(JSONObject().put("clientContent", JSONObject().put("turns", JSONArray().put(turn)).put("turnComplete", true)).toString())
         listener.onTranscript("user", clean, "replace", true, "u:${UUID.randomUUID().toString().take(6)}")

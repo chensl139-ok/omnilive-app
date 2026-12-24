@@ -3,4 +3,5 @@
     <string name="app_name">OmniLive</string>
     <string name="accessibility_service_label">OmniLive AI 手机操控服务</string>
     <string name="accessibility_service_desc">允许你在实时通话中，经你开启与分级确认后，由 AI 语音助手协助点击、滑动、输入文字、返回或查看当前屏幕控件。随时可一键急停。</string>
+    <string name="widget_description">一键发起 OmniLive 实时多模态对话或安全清后台</string>
 </resources>

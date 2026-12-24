@@ -847,6 +847,13 @@ class OmniAccessibilityService : AccessibilityService() {
         return InputTextResult(ok = written, submitted = submitted, method = method)
     }
 
+    fun hasEditableField(): Boolean {
+        val roots = allInteractiveRoots(includeIme = true).filter { it.second.packageName?.toString() != packageName }
+        return roots.any { (_, r) ->
+            r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null || findFirstEditable(r) != null
+        }
+    }
+
     private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         if (node.isEditable && node.isVisibleToUser) return node
         for (i in 0 until node.childCount) {
